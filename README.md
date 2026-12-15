@@ -30,15 +30,6 @@ Radioberry TX -> 10 W amp -> relay-switched low-pass filters -> SWR coupler -> T
 | Tuner | [N7DDC ATU-100](https://github.com/Dfinitski/N7DDC-ATU-100-mini-and-extended-boards) | parts ordered | 7x7 relay L network; we drive it from an Arduino instead of the PIC, PC control over USB serial |
 | Dummy load | QRP Labs 50 ohm 20 W | $8.50 | bench |
 
-## Bench link to the FT-897D
-
-| Part | Link | Notes |
-|---|---|---|
-| 2x 40 dB power pads | [30 W N-type attenuator, 40 dB](https://www.ebay.com/itm/274310391083) | FT-897D side only |
-| Step attenuator | [Pacific Antenna 41 dB Step Attenuator](https://qrpkits.com/attenuator.html) | DC-200 MHz, 1 dB steps, 5 W continuous |
-
-The Radioberry side needs no pad (about 10 mW out). Keep the 10 W amp out of the bench chain.
-
 ## Open items
 
 - Johan's Juice filter-switch points are coarse (the 40 m filter is chosen from 6 to 8 MHz, which cuts a channel near 7.5 MHz). Set them from the measured cutoff of each built filter.
