@@ -44,6 +44,9 @@ Wait for the agent to say the software is installed. No 12 V, Radioberry not att
 
 ### C. Juice alone, 12 V only †
 
+**On hold for the station's board (2026-12-23): VR1 is not fitted, so this stage does not apply. See
+Results.**
+
 - [ ] 12 V supply, current limit about 1 A if it has one. USB unplugged.
 - [ ] Apply 12 V. LED D2 lights. Nothing gets hot.
 - [ ] J5 pin 2 to pin 6: 5.0 V expected. Stop outside 4.75-5.25.
@@ -145,13 +148,14 @@ CL016 board: it holds one unlabelled FPGA image whose size (377,034 bytes) is ne
 | Network interface names | wired is `eno1`; no `eth*` or `wlan*`. Docker's `veth*` names contain `eth`, so registration can still fire while a container runs |
 | Host program build | `39f6351` compiles on saga with nothing to install. The installer needs `/usr/sbin` on PATH, or it stops at `groupadd` |
 | Radioberry revision / FPGA | FPGA marking is under a heat sink and the order does not state it. Every upstream parts list (beta 1 to beta 5) gives 10CL016; not confirmed on this board |
-| Juice revision / J1 | beta 2, with a mod at R19 and a resistor beside it, details awaited. On stock beta 2, R16, R18 and R19 are 4.7K pull-ups to 3.3 V on J5 pins 31, 38 and 36 (spare FPGA inputs). J1 not read yet |
+| Juice revision / J1 | beta 2; J1 open. **VR1 is not fitted**, nor Q1, R1, R2, R21, R22 or C5, so the 12 V jack cannot make 5 V on this board |
+| Juice mod | Solder joins R19 to DB1 pin 5 and R18 to DB1 pin 3. Each pair is already one net in the beta 2 netlist, so it looks like a pad or trace repair; short check still to do |
 | Installed on saga | `39f6351` with the registration call removed from our build; `fpga=` left blank, so it refuses to start |
 | Receive client | `tools/rb_rx.py`; 12 tests pass against a fake radio, not yet run on the real one |
 | +5V / +3V3 | |
 | Current at 12 V, joined | |
 | WWV band received / ppm | |
 | Dropouts in 10 minutes | |
-| Problems | |
+| Problems | 2026-12-23: gate G1 not passed, VR1 missing. Do not apply 12 V and do not bridge J1. The board needs a regulated 5 V feed; route to be decided |
 
 Transmit is a separate checklist. It needs the dummy load, low-pass filters and T/R switch in hand.
