@@ -627,9 +627,12 @@ class BenchmarkSource(Synthetic):
         super().__init__(rate, 1800, seconds)
         dtype, zero, full, _, _ = FORMATS[fmt]
         self.format, self.most_waiting, self.lost_at = fmt, 0, None
-        self.tone_samples = (super().samples(0, 2 * rate) / 2**15 * full + zero).astype(dtype)
+        self.tone_samples = np.empty((2 * rate, 2), dtype)
+        for n in range(0, 2 * rate, 1000):     # in pieces, or this would set the peak memory
+            piece = self.tone_samples[n:n + 1000]
+            piece[:] = Synthetic.samples(self, n, n + len(piece)) / 2**15 * full + zero
 
-    def samples(self, first, end):
+    def samples(self, first, end):             # as a source: from the samples made before
         at = first % self.rate
         return self.tone_samples[at:at + end - first].copy()
 

@@ -34,6 +34,7 @@ tools/rx_record.py --source synthetic --seconds 30 --out-dir ~/rec --audio
 | `--audio-gain-db` | 0 dB: a full-scale I/Q tone gives full-scale audio |
 | `--min-free-gb` | Default 2 |
 | `--buffer-seconds` | Signal held in memory while the disk is slow, default 30 |
+| `--benchmark` | With `synthetic` only: measure this machine; see [Minimum hardware](#minimum-hardware) |
 
 Stop it with Ctrl-C or SIGTERM. The current file is completed and what was already received is kept.
 
@@ -181,6 +182,141 @@ Processor seconds per second of signal, all threads, on an Intel Xeon at 2.1 GHz
 
 The Radioberry costs more because `rb_rx.py` decodes each packet of 126 samples in Python.
 
+## Minimum hardware
+
+For a machine that **only records**; decoding is done later on another one. **No figure here comes from a
+Raspberry Pi.** Each is marked:
+
+- **M**, measured with a synthetic signal on a cloud PC: Intel Xeon at 2.1 GHz, Python 3.13, NumPy 2.5, ext4 on
+  a virtual disk. Memory and processor time will differ on a Pi.
+- **C**, calculated from the sample size and rate.
+- **A**, assumed, to be checked.
+
+**The cheapest setting that is enough for a 3 kHz signal decoded later is 48 kHz I/Q without `--audio`**: `cs16`
+from an SDR program, `cs24_32` from the Radioberry. The band is 48 kHz wide, and the audio can be made from the
+I/Q afterwards, [bit for bit the same](#decoding-on-another-machine) (M). 96 and 192 kHz add nothing for one 3 kHz signal.
+
+| Item | Enough for that setting | |
+|---|---|---|
+| Processor, `stdin` | 0.005 s per second of signal on the PC; about 0.03 on a Pi 4. The SDR program comes on top | M; A |
+| Processor, Radioberry | 0.08 on the PC with a simulated radio; about 0.4 on a Pi 4. The radio's host program comes on top | M; A |
+| Memory | 38 MB, or 50 MB with the 30 s buffer full, plus the system. A 1 GB machine is ample | M; A |
+| Storage speed | 0.19 MB/s (`cs16`) or 0.38 MB/s (`cs24_32`), **with no pause over 30 s**. Any card marked Class 10 (10 MB/s) has the speed; its pauses are not known | M; A |
+| Storage size | 0.69 or 1.38 GB per hour. For 100 hours: 69 GB, so a 128 GB card, or 138 GB, so 256 GB | C |
+| Network | None to record. To copy files away as they are made: 1.5 or 3.1 Mbit/s, any Ethernet or Wi-Fi link | C; A |
+| Clock | NTP, synchronised before the start and all through. A Pi 4 has no clock that runs without power. Decoding does not need it; knowing when a signal was sent does | A |
+
+The recorder stops when less than `--min-free-gb` (2 GB) is free, so add that and the system's own files to the size.
+
+### Measured at each setting
+
+`--benchmark`, two runs of each, the higher value shown. M for all, on the PC.
+
+| I/Q rate | Audio | Processor s per signal s, `cs16` / `cs24_32` | Peak memory, MB | with full buffer, MB | Disk write, MB/s |
+|---|---|---|---|---|---|
+| 48 kHz | no | 0.005 / 0.005 | 38 / 39 | 44 / 50 | 0.19 / 0.38 |
+| 48 kHz | yes | 0.015 / 0.016 | 39 / 39 | 45 / 51 | 0.29 / 0.48 |
+| 96 kHz | no | 0.005 / 0.006 | 38 / 39 | 50 / 62 | 0.38 / 0.77 |
+| 96 kHz | yes | 0.018 / 0.021 | 40 / 41 | 51 / 64 | 0.48 / 0.86 |
+| 192 kHz | no | 0.006 / 0.007 | 39 / 41 | 62 / 87 | 0.77 / 1.54 |
+| 192 kHz | yes | 0.027 / 0.028 | 42 / 44 | 66 / 91 | 0.86 / 1.63 |
+
+**The longest disk stall that loses nothing is 30.0 s at every setting**: it is the buffer, not the rate, that sets it.
+In a separate check at 192 kHz a stall of 30.0 s lost nothing and one of 30.3 s lost one block. A longer
+buffer costs little: 120 s at 48 kHz is 23 MB (`cs16`) or 46 MB (`cs24_32`) (C). A second stall before
+the backlog is written has less room.
+
+The Radioberry client against a simulated radio, 20 s runs: 0.08, 0.12 and 0.17 at 48, 96 and 192 kHz, and 0.09, 0.12
+and 0.19 with `--audio`. **`--benchmark` does not include this cost**, which is far larger than the recorder's own.
+
+### Card wear
+
+| 100 hours of | Written, GB (C) | Full writes of a 128 GB card (C) |
+|---|---|---|
+| 48 kHz `cs16`, the cheapest | 69 | 0.5 |
+| 48 kHz `cs24_32`, Radioberry | 138 | 1.1 |
+| 192 kHz `cs24_32` with audio, the most | 588 | 4.6 |
+
+The file system added 1 to 3 % to what reached the disk (M, 30 s runs on ext4). Assume a plain card lasts 500 full writes
+(A): the cheapest setting then uses about 0.1 % of it per 100 hours, the largest about 1 %. What the card
+adds inside is not known; at ten times as much it is still only 10 %. Wear is not the limit. A sudden power cut is the larger
+risk to a card, and a USB SSD is the safer choice for long tests (A).
+
+### Smaller than a Pi 4
+
+Assumed speed of one core: the PC is 5 times a Pi 4, 10 times a Pi 3 and 20 times a Zero 2 W. Published single-core
+results put the [Pi 3 B+ at about 1.4 times slower than a Pi 4](https://sbc.compare/raspberry-pi-3-model-b-plus/raspberry-pi-4)
+and the [Zero 2 W at 2](https://sbc.compare/raspberry-pi-4/raspberry-pi-zero-2-w) to
+[4 times slower](https://browser.geekbench.com/v6/cpu/compare/265980?baseline=4620141).
+
+| Processor s per signal s at 48 kHz, no audio (A) | Pi 4 | Pi 3 | Zero 2 W |
+|---|---|---|---|
+| `stdin` | 0.03 | 0.05 | 0.1 |
+| Radioberry client | 0.4 | 0.8 | 1.6 |
+
+- **Recording `stdin`: a Pi 3 or a Zero 2 W looks possible.** Memory is enough on both (1 GB, 512 MB). What
+  decides it is the SDR program on the same machine: its processor time, its USB load, and whether it exists for that board.
+- **Recording the Radioberry: doubtful on a Pi 3, unlikely on a Zero 2 W** as `rb_rx.py` is now. It decodes 381 packets a
+  second in Python, on one core. On a Pi 4 that client alone has already run for 10 minutes at 48 kHz without a gap
+  ([PI4_FIRST_RECEIVE.md](PI4_FIRST_RECEIVE.md)); the recorder has not. Whether the radio's host program and driver run on the
+  smaller boards has not been checked.
+
+Two results decide it: `--benchmark` on the board, then `cpu_s_per_signal_s`, gaps and drift in the run report of an hour
+with the real source. Below 0.5 is comfortable, near 1 is too much (A).
+
+### Benchmark
+
+```
+tools/rx_record.py --source synthetic --benchmark --rate 48000 --format cs24_32 --out-dir ~/rec 2>/dev/null
+```
+
+It opens no radio. Give it a directory on the disk that will be used. It records `--seconds` of signal (default
+20) in real time, then again with a disk that stops until a block is lost: about a minute in all. It prints one
+JSON line and deletes its files. `--rate`, `--audio`, `--file-seconds` and `--buffer-seconds` work as usual;
+here `--format` picks the sample size.
+
+| Field | Meaning |
+|---|---|
+| `result` | `done`, or why it stopped; then figures are missing |
+| `cpu_s_per_signal_s` | All threads, normal recording |
+| `peak_memory_mb`, `peak_memory_full_buffer_mb` | Of the process, in normal recording and after the stall |
+| `disk_write_mb_per_s` | What the setting needs, from the file sizes. Not what the disk can do |
+| `most_waiting_s` | The most signal that waited in memory in normal recording. 0.05 is one block: no wait |
+| `longest_stall_s` | From the moment the disk stopped until the first block was lost |
+| `catch_up_s` | Time to write that backlog and force it to disk |
+
+For a real card, look at `most_waiting_s` over a long run: `--seconds 3600`. It must stay far below `longest_stall_s`.
+
+### Decoding on another machine
+
+Copy each **I/Q file and its sidecar**: `NAME-00000.cs16` and `NAME-00000.cs16.json` (or `.cs24_32`). Nothing else is needed,
+with one exception below. Only a file that has its `.json` is complete. The fields to use:
+
+| Field | Needed for |
+|---|---|
+| `format`, `rate` | Reading the samples. [Formats](#iq-files) |
+| `mirrored` | When true, use I - jQ |
+| `gaps`, `gap_count` | Where samples are missing, and whether zeros stand in their place |
+| `first_sample`, `samples` | Joining files: the next one starts at the sum. A signal may cross the boundary |
+| `sha256` | Checking the copy |
+| `start_utc`, `clock.synchronised` | The time of a signal; not for decoding itself |
+| `source.freq_hz` | Radioberry only: the frequency of the I/Q centre |
+
+**The exception: where in the I/Q the signal is.** A `stdin` sidecar holds no frequency, and no I/Q sidecar holds `--audio-offset-hz`; that
+is only in the WAV sidecar and the run report. If the dial frequency is not at the I/Q centre, write the
+offset down and send it along.
+
+This makes the audio on the other machine, much faster than real time, from one or more files in order. It writes a
+second copy of the I/Q, and its start times are those of the conversion. Take the values from the sidecar:
+
+```
+cat rx-20261223T120000Z-*.cs16 | tools/rx_record.py --source stdin --rate 48000 --format cs16 \
+    --mirrored no --audio-offset-hz 0 --audio --out-dir ~/decode
+```
+
+With `--audio` at recording time a **`.wav` alone** is enough for a decoder that takes 48 kHz mono audio: its header has rate and
+length. Its sidecar then adds only gaps, time and checksum.
+
 ## Using rsp2-record as a source
 
 `rsp2-record` ([mARScom-station](https://github.com/Alex-Pennington/mARScom-station), read at `03fbff1`) writes
@@ -227,6 +363,6 @@ For the operator, with the Radioberry on the Pi 4. Write down the results; none 
 
 ## Tests
 
-`python3 tools/test_rx_record.py`, about 40 s. No hardware. They cover sample-exact I/Q and audio across 6 or more boundaries,
+`python3 tools/test_rx_record.py`, about 50 s. No hardware. They cover sample-exact I/Q and audio across 6 or more boundaries,
 injected gaps, a slow disk, a slow and a closed reader, a full disk (simulated), SIGTERM and SIGKILL in the
 middle of a file, every input format, the mirrored flag, the filter, and the Radioberry client against a simulated radio.
