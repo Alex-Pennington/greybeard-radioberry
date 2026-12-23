@@ -117,6 +117,12 @@ class ClientRun(unittest.TestCase):
         self.assert_never_keyed(r)
         self.assert_stopped(r)
 
+    def test_rate_is_measured_against_the_clock(self):
+        # A radio that loses samples but numbers its packets in order: only the clock shows it.
+        meta, _, _ = self.run_client(self.radio(rate=43200), "--seconds", "2")
+        self.assertEqual(meta["sequence_gaps"], 0)
+        self.assertAlmostEqual(meta["measured_rate"], 43200, delta=43200 * 0.01)
+
     def test_negative_tone_keeps_its_sign(self):
         _, iq, _ = self.run_client(self.radio(tone_hz=-3000.0))
         z = iq[:, 0] + 1j * iq[:, 1]

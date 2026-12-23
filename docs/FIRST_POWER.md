@@ -2,6 +2,9 @@
 
 Station: AAM402 / KY4OLB. Boards: Radioberry 2 + Radioberry Juice beta 2.
 
+> **2026-12-23:** stages B-D are replaced by [PI4_FIRST_RECEIVE.md](PI4_FIRST_RECEIVE.md): the station's
+> Juice has no 12 V regulator, so the Radioberry goes on a Raspberry Pi 4.
+
 Goal: hear WWV through the Radioberry with nothing connected that can transmit.
 
 **Who does what.** Alex does the physical steps and reads out the results. The agent does everything
@@ -156,6 +159,6 @@ CL016 board: it holds one unlabelled FPGA image whose size (377,034 bytes) is ne
 | Current at 12 V, joined | |
 | WWV band received / ppm | |
 | Dropouts in 10 minutes | |
-| Problems | 2026-12-23: gate G1 not passed, VR1 missing. Do not apply 12 V and do not bridge J1. The board needs a regulated 5 V feed; route to be decided |
+| Problems | 2026-12-23: gate G1 not passed, VR1 missing. Do not apply 12 V and do not bridge J1. The board needs a regulated 5 V feed; Alex chose a Raspberry Pi 4 instead |
 
 Transmit is a separate checklist. It needs the dummy load, low-pass filters and T/R switch in hand.

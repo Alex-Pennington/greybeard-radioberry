@@ -4,6 +4,9 @@ For a Claude agent running **on saga**, the computer the Juice plugs into. Alex 
 at the bench. Written 2026-12-23 by a cloud session that could not reach saga, so everything about
 saga's current state is yours to check, not to assume.
 
+> **2026-12-23:** the Juice has no 12 V regulator, so first receive moves to a Raspberry Pi 4. Tasks 4
+> and 5 are replaced by [PI4_FIRST_RECEIVE.md](PI4_FIRST_RECEIVE.md).
+
 **Goal:** receive WWV through the Radioberry, measure its frequency error, run 10 minutes clean, and
 commit the results. Nothing transmits.
 

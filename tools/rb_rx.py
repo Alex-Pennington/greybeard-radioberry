@@ -95,6 +95,7 @@ class Receiver:
         self.clipped = self.overloads = 0
         self.gap_at = []
         self.sum_sq = 0.0
+        self.first_at = self.last_at = None
 
     def send(self, packet):
         check_outgoing(packet)
@@ -153,9 +154,18 @@ class Receiver:
             iq[:, col] = v - ((v & 0x800000) << 1)
         self.clipped += int(((iq >= FULL_SCALE - 1) | (iq <= -FULL_SCALE)).any(axis=1).sum())
         self.sum_sq += float((iq.astype(float) ** 2).sum())
+        self.last_at = time.monotonic()
+        if self.first_at is None:
+            self.first_at = self.last_at
         self.packets += 1
         self.samples += 126
         return iq
+
+    def measured_rate(self):
+        """Samples per second by this computer's clock; shows loss that sequence numbers cannot."""
+        if self.packets < 2 or self.last_at == self.first_at:
+            return None
+        return round((self.samples - 126) / (self.last_at - self.first_at), 2)
 
     def record(self, out, seconds):
         for _ in range(4):
@@ -226,7 +236,7 @@ def main():
             "utc_start": start.isoformat(), "freq_hz": args.freq, "rate": args.rate, "gain_db": args.gain,
             "format": "int32 little-endian, interleaved I Q, 24-bit samples", "radio": radio,
             "samples": rx.samples, "packets": rx.packets, "sequence_gaps": rx.gaps,
-            "missing_packets": rx.missing, "gap_at": rx.gap_at[:1000], "clipped_samples": rx.clipped,
+            "missing_packets": rx.missing, "measured_rate": rx.measured_rate(), "gap_at": rx.gap_at[:1000], "clipped_samples": rx.clipped,
             "adc_overload_packets": rx.overloads,
             "power_dbfs": round(10 * np.log10(mean_sq / FULL_SCALE**2), 2) if mean_sq else None,
             "result": result,

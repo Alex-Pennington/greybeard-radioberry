@@ -1,0 +1,50 @@
+# First receive on a Raspberry Pi 4
+
+Station: AAM402 / KY4OLB. Decided 2026-12-23. This replaces tasks 4-5 of [AGENT_PLAN.md](AGENT_PLAN.md)
+and bench stages B-D of [FIRST_POWER.md](FIRST_POWER.md). The working rules there still apply: the
+agent does the keyboard work, Alex does the physical work, nothing transmits, stop at the first
+mismatch.
+
+**Why the change.** This Juice has no 12 V regulator (VR1) fitted and carries a hand repair. A Pi 4
+powers the Radioberry through the 40-pin header it was designed for.
+
+Checked by reading upstream [pa3gsb/Radioberry-2.x](https://github.com/pa3gsb/Radioberry-2.x) at
+`39f6351`, folder `SBC/rpi-4`. Upstream marks that folder deprecated, bug fixes only, and recommends
+the Pi 5. **Nothing here has been run on real boards yet.**
+
+## Choices
+
+| Item | Choice | Reason |
+|---|---|---|
+| Card image | Raspberry Pi OS Lite 64-bit, Bookworm, 2026-12-20 | Driver 4.02 needs kernel 6.4 or later and was last changed in April 2025, when Bookworm was current |
+| Install | Build driver and program by hand from `39f6351` | Upstream's script enables a service that starts at boot |
+| Registration | Call removed before building | Alex: never send it. It would fire on `eth0` one minute after each start |
+| Start at boot | Nothing. Overlay loaded at run time with `dtoverlay` | The radio is live only while in use |
+| Client | `tools/rb_rx.py`, run on the Pi against `127.0.0.1` | It cannot transmit |
+
+## Steps
+
+| # | Alex | Agent | Pass |
+|---|---|---|---|
+| 1 | Put the Pi's SD card in a reader on saga | Identify the card, write the image, add an SSH key | Written image verified |
+| 2 | Card in the Pi, network cable in, power on. **Radioberry not attached** | Find the Pi, log in, build driver and program, run the client tests | Driver builds; tests pass |
+| 3 | Meter on the Radioberry's 40-pin connector: pin 2 to pin 6, then pin 1 to pin 6 | Shut the Pi down first | No short on either |
+| 4 | Pi power off. Seat the Radioberry, pin 1 to pin 1. RF-IN open, RF-OUT on 50 ohms or open. Power on | Load the 10CL016 image and the driver, read the kernel log | Kernel log: `gateware upload and activation succeeded` |
+| 5 | Feel for hot parts for one minute | Start the program; record 60 s | Samples vary; reported FPGA type matches |
+| 6 | Receive antenna on RF-IN | AGENT_PLAN task 6 | WWV confirmed, ppm recorded |
+| 7 | Power off when told | AGENT_PLAN task 7 | Results pushed |
+
+## Notes for the agent
+
+- **FPGA type.** Its marking is under a heat sink. Upstream's parts lists all give 10CL016, so load
+  that image first. The driver checks NSTATUS and CONF_DONE and logs `nstatus is low` or
+  `conf done is low` on failure. If it fails, stop and tell Alex before trying the 10CL025 image.
+- After a load, the gateware reports its own type (1 = CL016, 2 = CL025) and version.
+- The driver creates `/dev/radioberry` even when the load failed. The device file is not proof.
+- **Sequence numbers prove less here than on the Juice.** The Pi program numbers packets itself, so
+  they show loss between program and client only. Also check `measured_rate` in the sidecar against
+  the nominal rate. That catches steady loss, not a single lost block.
+- The program does not pass on the ADC overload flag, so `adc_overload_packets` stays 0. Use
+  `clipped_samples`.
+- Reboot the Pi rather than unloading the driver.
+- The program listens on port 1024, UDP and TCP, with no password, and any client can key the radio.
