@@ -90,8 +90,10 @@ class EndToEnd(unittest.TestCase):
             up[:len(x) // 2] = X[:len(x) // 2]
             radio = AleRadio(np.fft.ifft(up) * 6 * 2 * 0.1)
             radio.start()
+            with open(HERE + "/radioberry.json") as f:
+                conf = json.load(f)
             with open(d + "/conf.json", "w") as f:
-                json.dump({"port": radio.port, "cat_p95_ms": 5, "after_set_ms": 60}, f)
+                json.dump(dict(conf, port=radio.port), f)
             env = dict(os.environ, PATH=HERE + ":" + os.environ["PATH"])
             p = subprocess.run([BIN + "/ale-scan", "--source", "cat-audio", "--plan", PLAN, "--data-file", d + "/conf.json",
                                 "--cat-port", d + "/audio", "--audio-device", d + "/audio", "--cat-helper",
