@@ -45,6 +45,7 @@ PACKET = 126                       # samples
 BLOCK = 250 * PACKET               # samples read at a time, 0.66 s
 READ_AHEAD = 6                     # blocks waiting in memory, 3.9 s
 KEY_CEILING = 3700.0
+BENCH_SECONDS = 60.0               # key time of one command without an external cutoff
 MAX_DUTY = 0.9
 
 # The transmit buffer in the FPGA (the notes): 4096 samples. At key-up it fills for 20 ms before the
@@ -655,6 +656,10 @@ def main():
     p.add_argument("--max-key-seconds", type=float, default=60, help="refuse longer files (default 60, at most 3700)")
     p.add_argument("--max-total-seconds", type=float,
                    help="refuse files that need more key time than this together (default: --max-key-seconds)")
+    p.add_argument("--external-cutoff-confirmed", action="store_true",
+                   help=f"required above {BENCH_SECONDS:.0f} s of key time in all. You promise that a device outside the Pi, "
+                        "with its own timer and supply, takes the transmitter's power away when the Pi hangs, and that you "
+                        "have seen it do so. Nothing in this program can do that")
     p.add_argument("--max-underruns", type=int, default=MAX_UNDERRUNS,
                    help=f"stop at the next gap in the signal after this many (default {MAX_UNDERRUNS})")
     p.add_argument("--duty", type=float, default=0.5, help="largest keyed share of the time (default 0.5, at most 0.9)")
@@ -696,6 +701,9 @@ def main():
         if not a.check and total > a.max_total_seconds:
             raise FileRefused(f"needs {total:.1f} s keyed for all files; the limit is {a.max_total_seconds:.0f}: "
                               "see --max-key-seconds and --max-total-seconds")
+        if not a.check and total > BENCH_SECONDS and not a.external_cutoff_confirmed:
+            raise FileRefused(f"needs {total:.1f} s keyed for all files; above {BENCH_SECONDS:.0f} s "
+                              "--external-cutoff-confirmed is required, because a hung Pi stays keyed: docs/RB_PLAY.md")
         for s in sources:
             if not a.check and planned_seconds(s) > a.max_key_seconds:
                 raise FileRefused(f"{s.name}: needs {planned_seconds(s):.1f} s keyed; "

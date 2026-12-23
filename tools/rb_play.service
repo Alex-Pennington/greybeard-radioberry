@@ -1,0 +1,31 @@
+# systemd unit for rb_play.py: systemd itself cuts if the player and its cutoff process are both killed.
+# Never run on a Pi yet. Use, and what it cannot do: docs/RB_PLAY.md.
+#
+# Before use: change "radio" (twice) and /opt/greybeard-radioberry to the user and folder on this Pi. If the player
+# gets another --port, change rb_cut.1024 too. Put the options for ONE run in /run/rb_play.env, as in the docs. They
+# are deleted at the start, so nothing plays twice. There is no [Install] section: it must never start by itself.
+
+[Unit]
+Description=Radioberry player into a dummy load
+
+[Service]
+Type=exec
+User=radio
+EnvironmentFile=/run/rb_play.env
+ExecStart=/usr/bin/python3 /opt/greybeard-radioberry/tools/rb_play.py $RB_PLAY_ARGS
+ExecStartPost=+/bin/rm -f /run/rb_play.env
+
+# After every end but exit code 0: mark the cut, then reset the FPGA, again and again until that succeeds or
+# TimeoutStopSec is over. "+" runs it as root, so it needs no sudo.
+ExecStopPost=+/bin/sh -c '[ "$$SERVICE_RESULT" = success ] && exit 0; touch /dev/shm/rb_cut.1024; chown radio /dev/shm/rb_cut.1024; until timeout -k 1 2 pinctrl set 27 op dl; do echo "THE CUT COMMAND FAILED. THE RADIO MAY STILL BE KEYED: SWITCH OFF ITS POWER"; sleep 0.5; done; echo "the cut command succeeded"'
+
+# For both processes paused or hung: no run may last longer than this, reading the files and resting included.
+# Make it longer for a longer run, not infinite.
+RuntimeMaxSec=300
+TimeoutStopSec=15
+Restart=no
+
+# What the player needs for real-time priority and locked memory; and do not kill it first when memory is short.
+LimitRTPRIO=20
+LimitMEMLOCK=infinity
+OOMScoreAdjust=-900

@@ -293,6 +293,65 @@ rb_tx_load.Cutoff.beat = beat""")
         self.assertEqual((self.log()["real_time_priority"], self.log()["memory_locked"]), ("yes", "yes"))
 
 
+class BothDead(Base):
+    """Finding 4, in place of the review's test_04. systemd itself does not run here, only its cut command."""
+
+    def unit(self):
+        with open(os.path.join(HERE, "rb_play.service")) as f:
+            lines = [x.strip().split("=", 1) for x in f if "=" in x and not x.startswith("#")]
+        return dict(lines)
+
+    def stop_post(self, result, pinctrl):
+        """Run the unit's cut command as systemd would, with a stand-in for pinctrl."""
+        with open(os.path.join(self.dir, "pinctrl"), "w") as f:
+            f.write("#!/bin/sh\n" + pinctrl.format(n=self.n, cut=self.cut))
+        os.chmod(f.name, 0o755)
+        prefix, script = self.unit()["ExecStopPost"].split(" -c ")
+        self.assertEqual(prefix, "+/bin/sh")
+        mark = os.path.join(self.dir, "mark")
+        script = script.strip("'").replace("$$", "$").replace(tx.cut_mark(1024), mark)
+        p = subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True, timeout=15,
+                           env={"PATH": self.dir + ":" + os.environ["PATH"], "SERVICE_RESULT": result})
+        return p.stdout, os.path.exists(mark)
+
+    def test_the_unit_cuts_until_it_succeeds_and_marks_the_cut(self):
+        for result in ("signal", "exit-code", "timeout", "oom-kill"):
+            with self.subTest(result):
+                self.assertEqual(self.stop_post(result, 'echo "$@" > {cut}\n'), ("the cut command succeeded\n", True))
+                with open(self.cut) as f:
+                    self.assertEqual(f.read().split(), tx.CUT.split()[3:])      # the same as the player's cutoff
+        out, _ = self.stop_post("signal", FAIL_3)
+        self.assertEqual((self.tries(), out.count("SWITCH OFF")), (4, 3))
+        os.unlink(self.n)
+        out, _ = self.stop_post("signal", "echo x >> {n}\n[ $(wc -l < {n}) -ge 2 ] || exec sleep 100\n")
+        self.assertEqual((self.tries(), out.count("SWITCH OFF")), (2, 1))
+
+    def test_the_unit_does_not_cut_after_a_clean_end(self):
+        self.assertEqual(self.stop_post("success", "touch {cut}\n"), ("", False))
+        self.assertFalse(os.path.exists(self.cut))
+
+    def test_the_unit_file(self):
+        u = self.unit()
+        self.assertEqual((u["Restart"], u["LimitMEMLOCK"], int(u["LimitRTPRIO"])), ("no", "infinity", tx.CUTOFF_PRIORITY))
+        self.assertGreater(int(u["RuntimeMaxSec"]), 0)
+        self.assertNotIn("WantedBy", u)                                     # it cannot start by itself
+        self.assertNotIn("confirmed", u["ExecStart"])                       # the operator confirms each run
+
+    def test_more_than_60_s_needs_the_external_cutoff(self):
+        radio = self.new_radio()
+        long = ["--max-key-seconds", "100"]
+        one, two = [self.iq(65, name="a.iq")], [self.iq(35, name="b.iq"), self.iq(35, name="c.iq")]
+        for files in (one, two):
+            with self.subTest(len(files)):
+                self.assertEqual(self.start_tool(radio, *long, *files).wait(20), 2)
+                self.assertIn("--external-cutoff-confirmed is required", self.errors())
+        self.assertEqual(radio.received, [])
+        p = self.start_tool(radio, *long, "--external-cutoff-confirmed", *one)
+        self.wait_keyed(radio)
+        p.terminate()
+        self.assertEqual(p.wait(10), 1)
+
+
 class Gaps(Base):
     """Finding 10."""
 

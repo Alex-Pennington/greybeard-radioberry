@@ -153,13 +153,9 @@ class StaysKeyed(Base):
         p.wait(25)
         self.assert_cut_within(1, "the player ended without waking the cutoff that it needed")
 
-    def test_04_both_processes_killed(self):
-        radio = self.new_radio()
-        p = self.start(radio, self.iq(10))
-        self.wait_keyed(radio)
-        os.kill(self.cutoff_pid(p), signal.SIGKILL)
-        p.kill()
-        self.assert_cut_within(5, "nothing is left to unkey the radio")
+    # test_04_both_processes_killed is gone: with both processes dead no program is left to cut, so no change to the
+    # player can pass it. In its place, class BothDead in test_rb_tx_safety.py tests the systemd unit, which cuts
+    # from outside, and the refusal of more than 60 s of key time without an external cutoff.
 
 
 class TooMuchPower(Base):
