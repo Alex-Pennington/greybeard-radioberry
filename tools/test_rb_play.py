@@ -357,11 +357,14 @@ class Parts(unittest.TestCase):
             with wave.open(path, "wb") as w:
                 w.setparams((1, 3, 48000, 0, "NONE", ""))
                 w.writeframes(b"\x00\x00\x40\x00\x00\xc0\x01\x00\x00")
-            np.testing.assert_allclose(next(rb_play.Source(path).raw()), [0.5, -0.5, 2**-23])
+            source = rb_play.Source(path)
+            self.addCleanup(source.f.close)
+            np.testing.assert_allclose(next(source.raw()), [0.5, -0.5, 2**-23])
 
     def test_rest_after_a_restart_counts_from_the_start(self):
         with tempfile.TemporaryDirectory() as d:
             r = rb_play.Rest(os.path.join(d, "r"), 0.5)
+            self.addCleanup(r.f.close)
             r.now = lambda: 100.0
             r.book(60)
             self.assertAlmostEqual(r.seconds_left(), 60)
@@ -445,6 +448,7 @@ class Hour(unittest.TestCase):
             radio = VirtualRadio(ppm, lose)
             player = VirtualPlayer(radio)
             player.play(source, rb_play.planned_seconds(source))
+            source.f.close()
         self.assertEqual(player.cut.state, "not needed")
         self.assertEqual(radio.data, LEAD + FILL + TAIL + -(-seconds * 48000 // PACKET))
         return player, radio.fpga
