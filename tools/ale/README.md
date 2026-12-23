@@ -27,4 +27,13 @@ Decoded words go to `~/ale/log/words.jsonl`. The units do not survive a reboot.
   `ale-scan` decodes it on that channel and the helper never sets the transmit bit.
 - `measure_tune.py`, against WWV on 10 MHz, 50 retunes: old audio lasts 12 ms (median) and 17.4 ms at most
   after a tune. `radioberry.json` allows 25 ms.
-- Scan on the antenna: nine channels, 2 a second.
+- Scan on the antenna, two engines: 17 minutes at 102 to 120 visits a minute, against 120 at 2 channels a
+  second. The backlog was 0 at each of the 16 checks.
+
+## Why two engines
+
+Decoding a long visit takes about 1.7 times real time on one Pi 4 core, and one channel is not split between
+cores. With one engine the scan ran for about 10 minutes, fell behind, and stayed there: the scanner
+lengthens visits to wait for the engine, and longer visits cost more to decode. It dropped to 11 visits a minute.
+`run_ale.sh` starts a second engine that takes new visits when the first is 1 s behind. One very long
+transmission can still put its engine behind.
