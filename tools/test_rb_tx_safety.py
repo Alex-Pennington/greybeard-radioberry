@@ -16,6 +16,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import rb_play  # noqa: E402
+import rb_rx  # noqa: E402
 import rb_tx_load as tx  # noqa: E402
 import test_rb_play_review as review  # noqa: E402
 
@@ -56,13 +57,17 @@ class Base(review.Base):
         with open(self.err) as f:
             return f.read()
 
+    def wait_keyed(self, radio, packets=120):
+        self.until(lambda: radio.heard_keyed >= packets, 15, "never keyed")
+
     def kill_later(self, pid):
         self.addCleanup(lambda: os.path.exists(f"/proc/{pid}") and os.kill(pid, signal.SIGKILL))
 
     def until(self, test, seconds, why):
         end = time.monotonic() + seconds
         while not test():
-            self.assertLess(time.monotonic(), end, why)
+            if time.monotonic() > end:
+                self.fail(f"{why}. The program said: {self.errors()}")
             time.sleep(0.02)
 
 
@@ -441,6 +446,140 @@ class Gaps(Base):
         self.until(lambda: not radio.keyed, 6, "still keyed")
         self.assertFalse(os.path.exists(self.cut))
         self.assertEqual(radio.fpga.underruns, 1)
+
+
+class Features(Base):
+    """Finding 18: one test for each safety feature that could be removed without any test noticing."""
+
+    def free(self, radio):
+        """True once no process holds the radio."""
+        with open("/proc/net/unix") as f:
+            return f"@rb_play.{radio.port}\n" not in f.read()
+
+    def ends(self, code, says, *args, radio=None, **kw):
+        radio = radio or self.new_radio()
+        self.assertEqual(self.start_tool(radio, *(args or [self.iq(0.3)]), **kw).wait(20), code, self.errors())
+        self.assertIn(says, self.errors())
+        return radio
+
+    def custom_radio(self, packet):
+        """A radio whose packets are made by packet(radio, real, seq)."""
+        class Custom(review.Radio):
+            def packet(self, seq):
+                return packet(self, super().packet, seq)
+        r = Custom()
+        self.addCleanup(lambda: (setattr(r, "quit", True), r.join()))
+        return r
+
+    def test_01_every_keyed_packet_is_checked(self):
+        for what, head in (("PA, tuner or filter bits", "SYNC + bytes([0x13, 0, 8, 0, 0])"),
+                           ("register 0x1e", "SYNC + bytes([0x1f, 0, 0, 0, 0])")):
+            with self.subTest(what):
+                radio = self.ends(4, what, patch=f"""
+from rb_rx import SYNC
+real = tool.Player.quiet
+def quiet(self):
+    real(self)
+    self.heads = [{head}] * len(self.heads)
+tool.Player.quiet = quiet""")
+                self.assertEqual(radio.heard_keyed, 0)
+
+    def test_02_file_changed_since_the_check(self):
+        radio = self.ends(2, "changed since it was checked", patch="""
+real = tool.Source.set_level
+def set_level(self, level):
+    real(self, level)
+    with open(self.path, "r+b") as f: f.write(bytes(1000))      # quieter, and the same size
+    os.utime(self.path, (1, 1))
+tool.Source.set_level = set_level""")
+        self.assertEqual(radio.heard_keyed, 0)
+
+    def test_03_unkeyed_session_incomplete(self):
+        radio = self.ends(2, "did not complete", patch="""
+real = rb_rx.Receiver.record
+rb_rx.Receiver.record = lambda self, out, seconds: real(self, out, 0.1)""")
+        self.assertEqual(radio.heard_keyed, 0)
+
+    def test_04_key_input_active_just_before_key_up(self):
+        def packet(radio, real, seq):
+            p = bytearray(real(seq))
+            if list(radio.received).count(rb_rx.START) > 1:         # not yet in the first, unkeyed session
+                p[11] = 1
+            return bytes(p)
+        radio = self.ends(3, "key or PTT input active", radio=self.custom_radio(packet))
+        self.assertEqual(radio.heard_keyed, 0)
+
+    def test_05_rest_is_booked_before_key_up(self):
+        radio = self.new_radio()
+        p = self.start_tool(radio, self.iq(20), "--duty", "0.5")
+        self.wait_keyed(radio)
+        p.kill()
+        self.assert_cut_within(2, "not cut")
+        self.until(lambda: self.free(radio), 2, "the cutoff did not end")
+        rest = rb_play.Rest(os.path.join(self.dir, "rest"), 0.5)
+        self.addCleanup(rest.f.close)
+        self.assertGreater(rest.seconds_left(), 35)                 # what is left of 20 s of key time, and 20 s of rest
+
+    def test_06_paused_cutoff_is_noticed(self):
+        radio = self.new_radio()
+        p = self.start_tool(radio, self.iq(10))
+        self.wait_keyed(radio)
+        self.kill_later(self.cutoff_pid(p))
+        os.kill(self.cutoff_pid(p), signal.SIGSTOP)
+        self.until(lambda: not radio.keyed, 2, "played on without a cutoff")
+        self.assertEqual(p.wait(10), 2)
+        self.assertIn("gone or stopped", self.errors())
+
+    def test_07_no_permission_for_the_cut_command(self):
+        with open(os.path.join(self.dir, "sudo"), "w") as f:
+            f.write("#!/bin/sh\nexit 1\n")
+        os.chmod(f.name, 0o755)
+        radio = self.ends(2, "no permission to run the cutoff command", cut="sudo -n true",
+                          patch=f"os.environ['PATH'] = {self.dir!r} + ':' + os.environ['PATH']")
+        self.assertEqual(radio.received, [])
+
+    def test_08_wrong_sample_rate(self):
+        radio = self.ends(2, "samples per second, not 48000", radio=self.new_radio(rate=96000))
+        self.assertEqual(radio.heard_keyed, 0)
+
+    def test_09_many_packets_lost_at_once(self):
+        def packet(radio, real, seq):
+            return real(seq + (200 if radio.heard_keyed > 150 else 0))
+        self.ends(2, "packets lost at once", self.iq(5), radio=self.custom_radio(packet))
+
+    def test_10_file_reader_stalls_while_keyed(self):
+        radio = self.new_radio()
+        p = self.start_tool(radio, self.iq(8), patch="""
+real = tool.Source.payloads
+def stuck(self):
+    for i, b in enumerate(real(self)):
+        if i == 7: time.sleep(60)
+        yield b
+tool.Source.payloads = stuck""")
+        self.wait_keyed(radio)
+        self.until(lambda: not radio.keyed, 7, "stayed keyed with nothing to send")
+        self.assertEqual(p.wait(15), 2)
+        self.assertIn("the file reader stalled", self.errors())
+
+    def test_11_cutoff_ignores_the_signals_that_end_the_player(self):
+        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(s):
+                radio = self.new_radio()
+                p = self.start_tool(radio, self.iq(10))
+                self.wait_keyed(radio)
+                pid = self.cutoff_pid(p)
+                os.kill(pid, s)
+                time.sleep(0.05)
+                p.kill()
+                self.assert_cut_within(1.5, "the signal ended the cutoff")
+                os.unlink(self.cut)
+                os.unlink(os.path.join(self.dir, "rest"))
+
+    def test_12_frequency_limits(self):
+        for f in ("30000001", "1799999"):
+            with self.subTest(f):
+                radio = self.ends(2, "1.8 to 30 MHz", self.iq(0.3), "--tx-freq", f)
+                self.assertEqual(radio.received, [])
 
 
 if __name__ == "__main__":

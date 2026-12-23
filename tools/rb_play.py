@@ -479,6 +479,9 @@ class Player(tx.LoadTest):
                 if time.monotonic() > end:
                     raise RadioError("the file reader is too slow")
                 time.sleep(0.01)
+            for b in list(reader.q.queue):
+                if isinstance(b, Exception):        # do not key for a file that is already refused
+                    raise b
             for _ in range(4):
                 self.send_registers()
                 time.sleep(0.005)
