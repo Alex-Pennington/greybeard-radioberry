@@ -144,8 +144,10 @@ CL016 board: it holds one unlabelled FPGA image whose size (377,034 bytes) is ne
 | Before any change | no FTDI device on USB; port 1024 free (UDP and TCP); no SDR or WWV service running (`sdrplay` installed, inactive) |
 | Network interface names | wired is `eno1`; no `eth*` or `wlan*`. Docker's `veth*` names contain `eth`, so registration can still fire while a container runs |
 | Host program build | `39f6351` compiles on saga with nothing to install. The installer needs `/usr/sbin` on PATH, or it stops at `groupadd` |
-| Radioberry revision / FPGA | |
-| Juice revision / J1 | |
+| Radioberry revision / FPGA | FPGA marking is under a heat sink and the order does not state it. Every upstream parts list (beta 1 to beta 5) gives 10CL016; not confirmed on this board |
+| Juice revision / J1 | beta 2, with a mod at R19 and a resistor beside it, details awaited. On stock beta 2, R16, R18 and R19 are 4.7K pull-ups to 3.3 V on J5 pins 31, 38 and 36 (spare FPGA inputs). J1 not read yet |
+| Installed on saga | `39f6351` with the registration call removed from our build; `fpga=` left blank, so it refuses to start |
+| Receive client | `tools/rb_rx.py`; 12 tests pass against a fake radio, not yet run on the real one |
 | +5V / +3V3 | |
 | Current at 12 V, joined | |
 | WWV band received / ppm | |

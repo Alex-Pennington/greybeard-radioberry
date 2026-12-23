@@ -85,9 +85,9 @@ Write `tools/rb_rx.py` (Python 3; numpy is fine). It speaks openHPSDR protocol 1
 - it checks every outgoing packet just before sending and exits if either MOX bit is set;
 - it sends stop on every exit path, including Ctrl-C and errors.
 
-Packet facts. "Source" was read in the Juice host program at `39f6351`. "Memory" is the author's
-recollection of protocol 1: **check it against the openHPSDR and Hermes-Lite 2 protocol documents
-before relying on it.**
+Packet facts. "Source" was read in the Juice host program at `39f6351`. The rest was checked on
+2026-12-23 against Metis "How it works" V1.33, the openHPSDR USB protocol V1.60 and the Hermes-Lite 2
+wiki "Protocol" page ("Documents").
 
 | Item | Value | Basis |
 |---|---|---|
@@ -96,13 +96,13 @@ before relying on it.**
 | Data to radio | 1032 bytes, header `EF FE 01 02` | Source |
 | MOX | bit 0 of byte 11 (first frame) and of byte 523 (second frame) | Source |
 | Size to send | always send full 1032-byte packets for start and stop too: the program forwards 1032 bytes from its buffer to the radio | Source |
-| Data from radio | 1032 bytes; sequence number in bytes 4-7, big-endian | Memory |
-| Frames | two of 512 bytes at offsets 8 and 520: sync `7F 7F 7F`, five control bytes C0-C4, 504 data bytes | Memory |
-| Samples, one receiver | 63 per frame: I 24-bit, Q 24-bit, mic 16-bit, big-endian | Memory |
-| Rate | C0 = `00`, C1 bits 0-1: 48, 96, 192, 384 kHz | Memory |
-| Receive frequency | C0 = `04`, C1-C4 = Hz, big-endian | Memory |
-| Receive gain | Hermes-Lite 2 register `0x0A` | Memory |
-| Keep-alive | keep sending data packets while receiving, or the radio may stop | Memory |
+| Data from radio | 1032 bytes; sequence number in bytes 4-7, big-endian | Documents |
+| Frames | two of 512 bytes at offsets 8 and 520: sync `7F 7F 7F`, five control bytes C0-C4, 504 data bytes | Documents |
+| Samples, one receiver | 63 per frame: I 24-bit, Q 24-bit, mic 16-bit, big-endian | Documents |
+| Rate | C0 = `00`, C1 bits 0-1: 48, 96, 192, 384 kHz | Documents |
+| Receive frequency | C0 = `04`, C1-C4 = Hz, big-endian | Documents |
+| Receive gain | Hermes-Lite 2 register `0x0A` | Documents |
+| Keep-alive | keep sending data packets while receiving, or the radio may stop | Documents |
 
 Test it against a small fake radio on loopback before any hardware: a known tone comes out at the
 right frequency, dropped packets are counted, and no packet the client ever sends has MOX set.
