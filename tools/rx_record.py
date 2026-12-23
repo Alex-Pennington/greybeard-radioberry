@@ -3,7 +3,7 @@
 
   SDR-PROGRAM | rx_record.py --source stdin --rate 192000 --format cs16 --out-dir DIR
   rx_record.py --source radioberry --freq 10000000 --out-dir DIR --audio --audio-gain-db 45
-  rx_record.py --source sdrplay --freq 10000000 --out-dir DIR --audio --audio-offset-hz -10000
+  rx_record.py --source sdrplay --freq 10000000 --out-dir DIR --audio
 
 Use, file format and limits: docs/RX_RECORD.md.
 
@@ -106,13 +106,15 @@ class Stop:
     why = None
 
 
-# Sources. A source has rate, format, mirrored, live, info (for the sidecar) and run(emit, stop).
+# Sources. A source has rate, format, mirrored, live, info (for the sidecar), audio_offset_hz and run(emit, stop).
+# audio_offset_hz: the wanted dial frequency less the I/Q centre, None if unknown; final before the first emit().
 # run() calls emit(samples, lost, cause) until stop.why is set or the input ends. samples is an (n, 2)
 # array of the format's type; lost is the number of samples missing just before it, None if unknown.
 # live: the source cannot wait, so if the recorder falls behind, samples are dropped and reported.
 
 class Stdin:
     live = False
+    audio_offset_hz = None        # a pipe does not say
 
     def __init__(self, rate, fmt, fd=0):
         self.rate, self.format, self.mirrored, self.fd = rate, fmt, False, fd
@@ -143,6 +145,7 @@ class Radioberry:
     live = True
     format = "cs24_32"
     mirrored = True
+    audio_offset_hz = 0           # tuned to the dial frequency
 
     def __init__(self, rate, freq, gain, port=1024):
         self.rate, self.settings = rate, (port, freq, rate, gain)
@@ -205,14 +208,20 @@ class Radioberry:
                 b.send()
 
 
+def offset_conflict(given, said):
+    return (f"--audio-offset-hz {given} does not agree with the receiver's tuning, which puts the dial at {said}; "
+            "leave the option out")
+
+
 class Sdrplay:
     """Starts sdrplay/sdrplay_iq, which writes samples to stdout and its losses as JSON lines to a second pipe."""
     live = False                  # the program has its own buffer, and reports what it had to drop
     mirrored = False
     EVENTS_KEPT = 100
 
-    def __init__(self, program, rate, fmt, options):
+    def __init__(self, program, rate, fmt, options, audio_offset_hz=None):
         self.rate, self.format = rate, fmt
+        self.audio_offset_hz = audio_offset_hz         # None: from the start message; otherwise it must agree with that
         self.command = [program, "--rate", str(rate), "--format", fmt, *options]
         # The receive frequency is not here: the run report goes to the log.
         self.info = {"type": "sdrplay", "receiver": None, "overloads": 0, "resets": 0, "events": []}
@@ -277,6 +286,13 @@ class Sdrplay:
                     gaps.append((e["sample"], e["length"], e["cause"]))
                 elif e["event"] == "start":
                     self.info["receiver"] = {k: v for k, v in e.items() if k != "event"}
+                    said = e["audio_offset_hz"]
+                    if self.audio_offset_hz not in (None, said):
+                        p.stdout.close()               # before any sample is recorded; let it release the receiver
+                        p.terminate()
+                        p.wait(20)
+                        raise ValueError(offset_conflict(self.audio_offset_hz, said))
+                    self.audio_offset_hz = said
                 elif e["event"] == "end":
                     end = e
                 else:
@@ -308,6 +324,7 @@ class Synthetic:
     """A tone, or with tone_hz None a count: I and Q are the low and high 16 bits of the sample number."""
     live = False
     format = "cs16"
+    audio_offset_hz = 0
 
     def __init__(self, rate, tone_hz=None, seconds=math.inf, gaps=(), pace=True, mirrored=False):
         self.rate, self.tone, self.total = rate, tone_hz, seconds * rate
@@ -594,8 +611,11 @@ class Rolling:
 
 
 def record(source, directory, stop, name="rx", file_seconds=600, seconds=None, audio=False, live_fd=None,
-           offset_hz=0, gain_db=0.0, mirrored=None, min_free=2e9, buffer_seconds=30, log=lambda text: None):
-    """Record until stop.why is set, the input ends, seconds are done or the disk is short: (run report, exit code)."""
+           offset_hz=None, gain_db=0.0, mirrored=None, min_free=2e9, buffer_seconds=30, log=lambda text: None):
+    """Record until stop.why is set, the input ends, seconds are done or the disk is short: (run report, exit code).
+
+    offset_hz None: the source's own audio_offset_hz. If that is unknown too, audio is made at 0 and the sidecar has null.
+    """
     rate, fmt = source.rate, source.format
     mirrored = source.mirrored if mirrored is None else mirrored
     directory = os.path.abspath(directory)
@@ -613,15 +633,19 @@ def record(source, directory, stop, name="rx", file_seconds=600, seconds=None, a
     live_blocks = LIVE_BUFFER_SECONDS * AUDIO_RATE // (UpperSideband.FFT - UpperSideband.SPAN)
     live = None if live_fd is None else Drain(live_fd, live_blocks)
 
+    def offset():
+        return source.audio_offset_hz if offset_hz is None else offset_hz
+
     def info():
-        return {"rate": rate, "format": fmt, "mirrored": mirrored, "source": source.info, "clock": clock.report()}
+        return {"rate": rate, "format": fmt, "mirrored": mirrored, "audio_offset_hz": offset(),
+                "source": source.info, "clock": clock.report()}
 
     def audio_info():
-        return {"rate": AUDIO_RATE, "format": "WAV, 16-bit mono", "sideband": "upper", "offset_hz": offset_hz,
+        return {"rate": AUDIO_RATE, "format": "WAV, 16-bit mono", "sideband": "upper", "offset_hz": usb.offset,
                 "gain_db": gain_db, "iq_samples_per_audio_sample": usb.m, "clock": clock.report()}
 
     iq = Rolling(base, "." + fmt, file_seconds * rate, fmt, info, clock.utc)
-    usb = UpperSideband(rate, offset_hz, gain_db) if audio or live else None
+    usb = None                                 # made at the first samples: until then the offset may not be known
     wav = Rolling(base, ".wav", file_seconds * AUDIO_RATE, "cs16", audio_info, lambda k: clock.utc(k * usb.m),
                   wav_header) if audio else None
     limit = math.inf if seconds is None else round(seconds * rate)
@@ -656,6 +680,10 @@ def record(source, directory, stop, name="rx", file_seconds=600, seconds=None, a
         if code or iq.position >= limit:
             continue                           # let the source finish
         samples, lost, cause, wall, mono = item
+        if usb is None and (audio or live):
+            if offset() is None:
+                log("WARNING: --audio-offset-hz not given: the audio assumes that the dial frequency is the I/Q centre")
+            usb = UpperSideband(rate, offset() or 0, gain_db)
         try:
             fill = lost if lost and lost <= MAX_FILL_SECONDS * rate else 0
             if lost != 0:
@@ -705,8 +733,8 @@ def record(source, directory, stop, name="rx", file_seconds=600, seconds=None, a
               "samples": iq.position, "seconds": round(iq.position / rate, 3), "files": iq.number,
               "clipped_samples": iq.clipped, "gap_count": gap_count, "gap_samples_known": lost_known,
               "input_held_back_s": round(feed.held_back, 3)}
-    if usb:
-        report.update(audio_offset_hz=offset_hz, audio_gain_db=gain_db, audio_clipped_samples=usb.clipped)
+    if audio or live:
+        report.update(audio_gain_db=gain_db, audio_clipped_samples=usb.clipped if usb else 0)
     if live:
         report["live_audio_dropped_samples"] = undelivered
     if iq.position:
@@ -810,7 +838,7 @@ def main():
     a.add_argument("--port", type=int, default=1024, help="radioberry: port of the host program on this machine")
     a.add_argument("--serial", help="sdrplay: serial number or enough of its end; needed with several receivers")
     a.add_argument("--tuner-offset-hz", type=int, default=10000,
-                   help="sdrplay: tune this far from --freq; give --audio-offset-hz the negative of it (default 10000)")
+                   help="sdrplay: tune this far from --freq (default 10000)")
     a.add_argument("--antenna", choices=["A", "B", "C", "HiZ"], help="sdrplay: RSP2 A, B, HiZ; RSPdx A, B, C")
     a.add_argument("--lna-state", type=int, default=3, help="sdrplay: 0 is the most gain (default 3)")
     a.add_argument("--if-gain-reduction", type=int, default=40, help="sdrplay: 20 to 59 dB (default 40)")
@@ -825,7 +853,8 @@ def main():
     a.add_argument("--seconds", type=float, help="stop after this much signal (default: never)")
     a.add_argument("--audio", action="store_true", help="also write 48 kHz upper-sideband WAV files")
     a.add_argument("--audio-stdout", action="store_true", help="also send that audio to stdout, raw S16_LE mono")
-    a.add_argument("--audio-offset-hz", type=int, default=0, help="audio's 0 Hz, relative to the I/Q centre (default 0)")
+    a.add_argument("--audio-offset-hz", type=int, help="the dial frequency (audio's 0 Hz) less the I/Q centre; written to "
+                   "the sidecars also without --audio (default: 0; sdrplay: from the receiver; stdin: unknown)")
     a.add_argument("--audio-gain-db", type=float, default=0.0, help="0: full-scale I/Q gives full-scale audio")
     a.add_argument("--min-free-gb", type=float, default=2.0, help="stop when less is free (default 2)")
     a.add_argument("--buffer-seconds", type=float, default=30, help="signal held in memory while the disk is slow")
@@ -846,11 +875,10 @@ def main():
         a.error("--name must not contain a directory")
     if not os.path.isdir(args.out_dir):
         a.error("--out-dir is not a directory")
-    if args.audio or args.audio_stdout:
-        if args.rate % AUDIO_RATE:
-            a.error(f"audio needs a --rate that is a multiple of {AUDIO_RATE}")
-        if args.audio_offset_hz < -args.rate / 2 or args.audio_offset_hz + 3600 > args.rate / 2:
-            a.error("the audio band is outside the I/Q band")
+    if (args.audio or args.audio_stdout) and args.rate % AUDIO_RATE:
+        a.error(f"audio needs a --rate that is a multiple of {AUDIO_RATE}")
+    if args.audio_offset_hz is not None and not -args.rate / 2 <= args.audio_offset_hz <= args.rate / 2 - 3600:
+        a.error("--audio-offset-hz: the audio band is outside the I/Q band")
     if args.audio_stdout and sys.stdout.isatty():
         a.error("--audio-stdout needs a pipe or a file, not a terminal")
     if args.benchmark and (args.source != "synthetic" or args.audio_stdout):
@@ -868,11 +896,13 @@ def main():
     elif args.source == "sdrplay":
         if args.freq is None or args.rate not in (48000, 96000, 192000) or args.format not in (None, "cs24_32", "cs16"):
             a.error("--source sdrplay needs --freq, a --rate of 48000, 96000 or 192000, and --format cs24_32 or cs16")
+        if args.audio_offset_hz not in (None, -args.tuner_offset_hz):         # before the receiver is touched
+            a.error(offset_conflict(args.audio_offset_hz, -args.tuner_offset_hz))
         options = ["--freq", str(args.freq), "--tuner-offset-hz", str(args.tuner_offset_hz),
                    "--lna-state", str(args.lna_state), "--if-gain-reduction", str(args.if_gain_reduction)]
         for name, value in (("--antenna", args.antenna), ("--serial", args.serial)):
             options += [name, value] if value else []
-        source = Sdrplay(args.sdrplay_program, args.rate, args.format or "cs24_32", options)
+        source = Sdrplay(args.sdrplay_program, args.rate, args.format or "cs24_32", options, args.audio_offset_hz)
     else:
         source = Synthetic(args.rate, args.tone_hz)
 

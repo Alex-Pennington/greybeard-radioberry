@@ -4,6 +4,8 @@
  * API and without a receiver. Everything in it is "from memory, check against the installed header": the order
  * of the fields, the values of the constants and the types. The real program is never built with this file:
  * "make" uses the operator's installed header, and only "make fake" uses this one.
+ * Exception: the hardware numbers 2, 4 and 7 (RSP2, RSPdx, RSPdxR2) were compared by the project's coordinator with
+ * tested station code built on SDRplay's API guide 3.15, section 5.
  */
 #ifndef FAKE_SDRPLAY_API_H
 #define FAKE_SDRPLAY_API_H

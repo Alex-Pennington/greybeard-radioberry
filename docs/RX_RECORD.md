@@ -15,7 +15,7 @@ Raspberry Pi OS Bookworm, on a PC.
 ```
 SDR-PROGRAM | tools/rx_record.py --source stdin --rate 192000 --format cs16 --out-dir ~/rec
 tools/rx_record.py --source radioberry --freq 10000000 --rate 48000 --out-dir ~/rec --audio --audio-gain-db 45
-tools/rx_record.py --source sdrplay --freq 10000000 --out-dir ~/rec --audio --audio-offset-hz -10000
+tools/rx_record.py --source sdrplay --freq 10000000 --out-dir ~/rec --audio
 tools/rx_record.py --source synthetic --seconds 30 --out-dir ~/rec --audio
 ```
 
@@ -32,7 +32,7 @@ tools/rx_record.py --source synthetic --seconds 30 --out-dir ~/rec --audio
 | `--seconds` | Stop after this much signal. Default: run until stopped |
 | `--audio` | Also write WAV files |
 | `--audio-stdout` | Also send the audio to stdout |
-| `--audio-offset-hz` | Where the audio's 0 Hz (the dial frequency) is, relative to the I/Q centre |
+| `--audio-offset-hz` | Where the wanted dial frequency (the audio's 0 Hz) is, relative to the I/Q centre. Written to the sidecars, also without `--audio`. Default: 0, but see [offset](#offset) for `stdin` and `sdrplay` |
 | `--audio-gain-db` | 0 dB: a full-scale I/Q tone gives full-scale audio |
 | `--min-free-gb` | Default 2 |
 | `--buffer-seconds` | Signal held in memory while the disk is slow, default 30 |
@@ -51,6 +51,17 @@ its files and exits. Whatever starts it must start it again.
 The Radioberry's spectrum is mirrored ([PI4_FIRST_RECEIVE.md](PI4_FIRST_RECEIVE.md)). The flag corrects the
 **audio**. The I/Q files always hold the samples as received, and the sidecar says `mirrored`: when it is
 true, use I - jQ. `--audio-offset-hz` is the true direction either way: positive is a higher radio frequency.
+
+### Offset
+
+`audio_offset_hz` = wanted dial frequency - frequency of the I/Q centre, in Hz. **Negative: the dial is below the centre.** The
+direction is the true one, after I - jQ if `mirrored` is true.
+
+| Source | Without `--audio-offset-hz` |
+|---|---|
+| `radioberry`, `synthetic` | 0: the dial is the centre |
+| `sdrplay` | The value from the receiver program's start message, -10000 by default. If the option is given and differs, the recorder refuses to run |
+| `stdin` | `null` in the sidecar: not known. `--audio` then assumes 0, with a warning. **Give the option if you know the value**, 0 included |
 
 ### Live audio
 
@@ -100,6 +111,7 @@ Interleaved I, Q, in the format in which the source gave them.
 | `start_utc` | Time of the first sample by the system clock, from the moment its block arrived. Delay in the radio and in the SDR program is not known and not removed |
 | `first_sample` | Position of the file's first sample in the run. The next file starts at `first_sample + samples` |
 | `rate`, `samples`, `format`, `mirrored` | |
+| `audio_offset_hz` | Where the wanted dial frequency is in the I/Q: [offset](#offset). `null`: not known. In a WAV sidecar `offset_hz` is the value the audio was made with |
 | `sha256` | Of the whole file, so `sha256sum` gives the same value |
 | `clipped_samples` | I/Q pairs with I or Q at the end of the format's range. A radio with fewer bits than its format can clip without reaching it |
 | `gaps` | `sample` (in the run), `file_sample` (in this file), `length` in samples, `zero_filled`, `cause`. The first 1000; `gap_count` is the full number |
@@ -295,30 +307,36 @@ For a real card, look at `most_waiting_s` over a long run: `--seconds 3600`. It 
 
 ### Decoding on another machine
 
-Copy each **I/Q file and its sidecar**: `NAME-00000.cs16` and `NAME-00000.cs16.json` (or `.cs24_32`). Nothing else is needed,
-with one exception below. Only a file that has its `.json` is complete. The fields to use:
+Copy each **I/Q file and its sidecar**: `NAME-00000.cs16` and `NAME-00000.cs16.json` (or `.cs24_32`). Nothing else is needed.
+Only a file that has its `.json` is complete. The fields to use:
 
 | Field | Needed for |
 |---|---|
 | `format`, `rate` | Reading the samples. [Formats](#iq-files) |
 | `mirrored` | When true, use I - jQ |
+| `audio_offset_hz` | Where the wanted dial frequency is: that many Hz above the I/Q centre, below it if negative. [Offset](#offset) |
 | `gaps`, `gap_count` | Where samples are missing, and whether zeros stand in their place |
 | `first_sample`, `samples` | Joining files: the next one starts at the sum. A signal may cross the boundary |
 | `sha256` | Checking the copy |
 | `start_utc`, `clock.synchronised` | The time of a signal; not for decoding itself |
 | `source.freq_hz` | Radioberry only: the frequency of the I/Q centre |
 
-**The exception: where in the I/Q the signal is.** A `stdin` sidecar holds no frequency, and no I/Q sidecar holds `--audio-offset-hz`; that
-is only in the WAV sidecar and the run report. If the dial frequency is not at the I/Q centre, write the
-offset down and send it along.
+To get the audio band by other means: take I - jQ if `mirrored`, then multiply sample n by exp(-2πi × `audio_offset_hz` × n / `rate`).
+The dial frequency is then at 0 Hz, and an upper-sideband signal lies between 0 and +3600 Hz.
+
+**If `audio_offset_hz` is `null`** (`stdin` without the option), or is missing (files made before the field existed), the sidecar does
+not say where the signal is. The operator must send the value along; do not assume 0.
 
 This makes the audio on the other machine, much faster than real time, from one or more files in order. It writes a
-second copy of the I/Q, and its start times are those of the conversion. Take the values from the sidecar:
+second copy of the I/Q, and its start times are those of the conversion. Take the values from the sidecar; these
+are those of an SDRplay recording with default settings:
 
 ```
-cat rx-20261223T120000Z-*.cs16 | tools/rx_record.py --source stdin --rate 48000 --format cs16 \
-    --mirrored no --audio-offset-hz 0 --audio --out-dir ~/decode
+cat rx-20261223T120000Z-*.cs24_32 | tools/rx_record.py --source stdin --rate 48000 --format cs24_32 \
+    --mirrored no --audio-offset-hz -10000 --audio --out-dir ~/decode
 ```
+
+With the same `--audio-gain-db` the result is bit for bit the audio made while recording.
 
 With `--audio` at recording time a **`.wav` alone** is enough for a decoder that takes 48 kHz mono audio: its header has rate and
 length. Its sidecar then adds only gaps, time and checksum.
@@ -372,4 +390,4 @@ For the operator, with the Radioberry on the Pi 4. Write down the results; none 
 
 `python3 tools/test_rx_record.py`, about 50 s. No hardware. They cover sample-exact I/Q and audio across 6 or more boundaries,
 injected gaps, a slow disk, a slow and a closed reader, a full disk (simulated), SIGTERM and SIGKILL in the
-middle of a file, every input format, the mirrored flag, the filter, and the Radioberry client against a simulated radio.
+middle of a file, every input format, the mirrored flag, the offset, the filter, and the Radioberry client against a simulated radio.

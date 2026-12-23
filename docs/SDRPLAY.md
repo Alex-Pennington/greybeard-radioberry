@@ -6,7 +6,8 @@ it and records. **Receive only.**
 
 > **Tested against a fake SDRplay library and synthetic signals only.** It has never been built with the real
 > header, and has not run with an SDRplay receiver or on a Raspberry Pi. The API part was written from memory;
-> the station's own SDRplay code was not read. What must be checked first is under
+> the station's own SDRplay code was not read here. The input names, hardware numbers and LNA limits of the RSP2, RSPdx and RSPdxR2
+> were compared with it by the project's coordinator. What must be checked first is under
 > [What is unproven](#what-is-unproven) and [First steps](#first-steps-on-the-real-receiver).
 
 It is for HF: `--freq` is 1 kHz to 50 MHz.
@@ -29,7 +30,7 @@ Build again after every update of the API: the program refuses to run with a ver
 ## Use
 
 ```
-tools/rx_record.py --source sdrplay --freq 10000000 --out-dir ~/rec --audio --audio-offset-hz -10000
+tools/rx_record.py --source sdrplay --freq 10000000 --out-dir ~/rec --audio
 ```
 
 | Option of `rx_record.py` | Meaning |
@@ -51,13 +52,15 @@ fixed: AGC is off. The bias T is switched off.
 A zero-IF receiver has a false signal (DC spur) at the frequency it is tuned to. So it is tuned beside the wanted band, and the
 output is centred on **dial + `--tuner-offset-hz`**. The audio is found at the negative of it:
 
-| `--tuner-offset-hz` | `--audio-offset-hz` |
+| `--tuner-offset-hz` | `audio_offset_hz` |
 |---|---|
 | 10000 (default) | **-10000** |
 | -10000 | 10000 |
 
-**`rx_record.py` does not set `--audio-offset-hz` by itself**; its default is 0, which is wrong here. The start message
-gives the right value, and so does `audio_offset_hz` in the sidecar. The I/Q files are right either way. The offset
+`audio_offset_hz` = dial frequency - frequency of the I/Q centre: negative means that the dial is below the centre.
+**`rx_record.py` takes it from the start message** and writes it to every I/Q sidecar, with or without `--audio`
+([RX_RECORD.md](RX_RECORD.md#offset)). Leave `--audio-offset-hz` out. If it is given and differs, the recorder refuses with
+exit code 2. Only if you pipe `sdrplay_iq` into `--source stdin` yourself must you give it. The tuner offset
 is at least 5 kHz, and at most 15.6 kHz (48 kHz output), 34.8 kHz (96) or 73.2 kHz (192), so that the audio stays in the
 flat part of the filter.
 
@@ -66,10 +69,13 @@ flat part of the filter.
 | Model | Support |
 |---|---|
 | RSP2 | Antennas A, B, HiZ. LNA state 0 to 8; HiZ 0 to 4 |
-| RSPdx, RSPdxR2 | Antennas A, B, C. LNA state 0 to 18 below 12 MHz, 0 to 19 from there to 50 MHz. HDR mode is not used |
+| RSPdx, RSPdxR2 | Antennas A, B, C. LNA state 0 to 18 up to and including 12 MHz, 0 to 19 above that up to 50 MHz. HDR mode is not used |
 | Any other | Common settings only: no choice of antenna, no bias T, notch filters or second tuner. A message says so. The LNA state is not checked here; the API may refuse it |
 
-The LNA limits are from memory and unproven.
+The frequency that counts for the limit is the tuner's: dial + `--tuner-offset-hz`.
+
+Input names and LNA limits of these three models, and their hardware numbers 2, 4 and 7, were compared by the project's coordinator with
+tested station code built on SDRplay's API guide 3.15, section 5. They agree up to 50 MHz. No receiver was used here.
 
 ### Privacy
 
@@ -251,7 +257,7 @@ The compiler finds wrong names, types and fields. It cannot find these, all from
 - `firstSampleNum` counts input samples one by one at zero IF without decimation, over 32 bits. If not, **every packet gives a gap**.
 - The first callback has `reset` set; later ones only after a real reset.
 - `Rsp2_AMPORT_1` is the Hi-Z input.
-- The highest LNA states, and IF gain reduction of 20 to 59 dB.
+- IF gain reduction of 20 to 59 dB.
 - 2112000 and 2304000 samples/s with 200 and 300 kHz filters are accepted at zero IF.
 - Overload messages must be answered, and may be answered from another thread. Event callbacks do not overlap each other.
 - `Uninit` may answer "stop pending" and must then be called again.
@@ -277,7 +283,7 @@ For the operator, in this order. Write down the results; none of this has been d
 
    ```
    tools/rx_record.py --source sdrplay --freq 9999000 --out-dir ~/rec --file-seconds 30 --seconds 120 \
-       --audio --audio-offset-hz -10000 --audio-gain-db 40
+       --audio --audio-gain-db 40
    ```
 
    The carrier must be at 1000 Hz in the WAV files. At another place: the offset; missing: `--mirrored yes`, then the antenna.

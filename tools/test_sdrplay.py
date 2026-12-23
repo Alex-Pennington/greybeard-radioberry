@@ -285,8 +285,11 @@ class Settings(unittest.TestCase):
             self.assertIn(text, err)
 
     def test_gain_limits(self):
-        for hwver, antenna, freq, most in ((2, "A", 10000000, 8), (2, "HiZ", 10000000, 4), (4, "A", 10000000, 18),
-                                           (4, "B", 20000000, 19), (7, "C", 10000000, 18), (7, "C", 20000000, 19)):
+        # The limit depends on the tuner's frequency, 10 kHz above freq: 11990000 is exactly 12 MHz.
+        for hwver, antenna, freq, most in ((2, "A", 10000000, 8), (2, "B", 10000000, 8), (2, "HiZ", 10000000, 4),
+                                           (4, "A", 10000000, 18), (4, "B", 20000000, 19), (7, "C", 10000000, 18),
+                                           (7, "C", 20000000, 19), (4, "A", 11990000, 18), (4, "A", 11990001, 19),
+                                           (7, "A", 11990000, 18), (7, "A", 11990001, 19), (4, "A", 49990000, 19)):
             s, _, err, _ = self.run_one(hwver, "--antenna", antenna, "--lna-state", str(most), freq=freq)
             self.assertEqual(s["lna"], most, err)
             s, events, err, code = self.run_one(hwver, "--antenna", antenna, "--lna-state", str(most + 1), freq=freq)
@@ -355,6 +358,47 @@ class Recorder(base.Command):
         self.assertFalse(x[20000:20123].any() or x[47000:49000].any())
         self.assertEqual(len(self.files("wav")[1]), 144000)
         self.assertNotIn("10000000", json.dumps(report))
+
+    def test_audio_made_later_from_the_iq_and_its_sidecar_alone(self):
+        """The default tuner offset, one loss, two files; only what the I/Q sidecars say is used for the second run."""
+        report, _ = self.go("--file-seconds", "1", "--seconds", "2", "--audio", script=f"lose@{44 * 20000}:{44 * 123}")
+        self.assertEqual(report["audio_offset_hz"], -10000)
+        self.assertEqual(self.files("wav")[0][0]["offset_hz"], -10000)
+        live, (metas, x) = self.files("wav")[1], self.files("cs24_32")
+        self.assertEqual([m["audio_offset_hz"] for m in metas], [-10000, -10000])
+        self.assertGreater(np.abs(live).max(), 100)        # there is a signal
+
+        def later(offset):
+            self.setUp()                                   # an empty directory
+            p = self.start("--source", "stdin", "--rate", str(metas[0]["rate"]), "--format", metas[0]["format"],
+                           "--mirrored", "yes" if metas[0]["mirrored"] else "no", "--audio", "--audio-offset-hz", str(offset),
+                           stdin=subprocess.PIPE)
+            _, err = p.communicate(x.tobytes(), timeout=20)
+            self.assertEqual(p.returncode, 0, err)
+            return self.files("wav")[1]
+        np.testing.assert_array_equal(later(metas[0]["audio_offset_hz"]), live)
+        self.assertFalse(np.array_equal(later(0), live))
+
+    def test_offset_is_in_the_sidecar_without_audio(self):
+        for extra, want in ((), -10000), (("--audio-offset-hz", "-10000"), -10000), (("--tuner-offset-hz", "-7000"), 7000):
+            self.setUp()
+            self.go("--seconds", "0.5", *extra)
+            self.assertEqual(self.files("cs24_32")[0][0]["audio_offset_hz"], want)
+
+    def test_offset_that_does_not_agree_is_refused(self):
+        p = self.start("--source", "sdrplay", "--freq", "10000000", "--sdrplay-program", self.dir + "/none", "--audio-offset-hz", "0")
+        _, err = p.communicate(timeout=20)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn(b"--audio-offset-hz 0 does not agree", err)
+        # And if the start message says something else than expected: nothing recorded, the receiver released.
+        with tempfile.NamedTemporaryFile("r") as log, unittest.mock.patch.dict(os.environ, FAKE_LOG=log.name):
+            source = rr.Sdrplay(build(SANITIZE) + "/sdrplay_iq_fake", 48000, "cs24_32", ["--freq", "10000000"], 10000)
+            report, code = self.record(source, audio=True)
+            self.assertEqual(code, 2)
+            self.assertIn("--audio-offset-hz 10000 does not agree with the receiver's tuning, which puts the dial at -10000",
+                          report["result"])
+            self.assertIn("released 1", log.read())
+        self.assertEqual(os.listdir(self.dir), [])
 
     def test_reset_gives_a_gap_of_unknown_length(self):
         self.go("--seconds", "1.5", script="reset@1056000:0")

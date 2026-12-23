@@ -4,6 +4,8 @@
  * Written for SDRplay API version 3 without its header or manual at hand: every name, type and call order of
  * the API below is FROM MEMORY, CHECK AGAINST THE INSTALLED HEADER. Only names are used, no values, so what is
  * wrong with a name, a type or a field stops the build. What the compiler cannot check is marked "UNPROVEN".
+ * Checked up to 50 MHz: for RSP2, RSPdx and RSPdxR2 the inputs, the hardware numbers (2, 4, 7) and the highest LNA
+ * states. The project's coordinator compared them with tested station code built on SDRplay's API guide 3.15, section 5.
  *
  * Exit codes: 0 stopped by a signal; 1 the receiver, the API or the output failed; 2 bad arguments.
  */
@@ -110,10 +112,11 @@ static const char *model_name(unsigned char id, Family *family)
     }
 }
 
-/* UNPROVEN: the highest LNA state for the input and the frequency, from memory of the API's gain tables. */
+/* The highest LNA state for the input and the frequency, up to 50 MHz: SDRplay's API guide 3.15, section 5, by way of
+ * tested station code (see the top). 27 for the other models is only the largest value the API has: UNPROVEN. */
 static int highest_lna_state(Family family, char antenna, double rf)
 {
-    return family == RSP2 ? (antenna == 'H' ? 4 : 8) : family == DX ? (rf < 12e6 ? 18 : 19) : 27;
+    return family == RSP2 ? (antenna == 'H' ? 4 : 8) : family == DX ? (rf <= 12e6 ? 18 : 19) : 27;
 }
 
 /* The end of the serial number, enough to tell two receivers apart. */
@@ -316,8 +319,9 @@ static int run(const Settings *w, const char *format)
                      "\"if_gain_reduction_db\": %d}\n", model, (double)version, w->rate * path.d, w->rate, format,
                      -w->tuner_offset, antenna == 'H' ? "HiZ" : (char[]){antenna, 0}, w->lna_state, w->if_gr);
     send_all(&path, path.events_fd, line, (size_t)n);
-    fprintf(stderr, "sdrplay_iq: %s, serial number ends in %s, %d samples/s in, %d out, %s. Use --audio-offset-hz %.0f in "
-            "rx_record.py\n", model, serial_end(device.SerNo), w->rate * path.d, w->rate, format, -w->tuner_offset);
+    fprintf(stderr, "sdrplay_iq: %s, serial number ends in %s, %d samples/s in, %d out, %s. rx_record.py finds the "
+            "dial by itself; from a pipe it needs --audio-offset-hz %.0f\n", model, serial_end(device.SerNo), w->rate * path.d,
+            w->rate, format, -w->tuner_offset);
     if (pthread_create(&writer, NULL, path_writer, &path)) {
         fputs("sdrplay_iq: no thread for the output\n", stderr);
         goto out;
