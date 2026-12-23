@@ -20,6 +20,26 @@ receiver. They show changes and ratios, not power. The leak grows with frequency
 the local floor on average from 1.8 to 4 MHz, up to -86 dBFS. It disappears with the antenna off, so it
 is not made by the radio or the Pi. The pattern is typical of a switching power supply.
 
+## Second receive antenna
+
+Connected 2026-12-23, swept at 11:18 UTC, about 25 minutes after the first antenna. Same settings, 20 dB
+gain, no clipping. Part of any difference can be the change in propagation over that time.
+
+| Signal to noise, dB | First antenna | Second antenna |
+|---|---|---|
+| WWV 5 MHz | 9 | 37 |
+| WWV 10 MHz | 5 | 42 |
+| 4.840 MHz broadcast | 19 | 54 |
+| 5.850 MHz broadcast | 28 | 67 |
+| 7.780 MHz broadcast | 1 | 48 |
+
+- WWV is confirmed on 10 and 5 MHz by its tick, 100 Hz time code and 600 Hz tone. On 2.5 MHz there is a
+  carrier and the 100 Hz time code, but no clear tick. Nothing on 15 MHz.
+- The noise floor is 9 to 24 dB above the open input across HF, so the antenna sets the noise, not the
+  radio.
+- The 30.5 kHz comb is still there, about 12 dB above the floor from 1.8 to 4 MHz and 5 dB from 4 to
+  7 MHz. Above 7 MHz it is no longer visible.
+
 ## Transmit
 
 | Item | Result |
