@@ -28,16 +28,15 @@ the Pi 5. **Nothing here has been run on real boards yet.**
 |---|---|---|---|
 | 1 | Put the Pi's SD card in a reader on saga | Identify the card, write the image, add an SSH key | Written image verified |
 | 2 | Card in the Pi, network cable in, power on. **Radioberry not attached** | Find the Pi, log in, build driver and program, run the client tests | Driver builds; tests pass |
-| 3 | Pi power off. Seat the Radioberry, pin 1 to pin 1. RF-IN open, RF-OUT on 50 ohms or open. Power on | Load the 10CL016 image and the driver, read the kernel log | Kernel log: `gateware upload and activation succeeded` |
+| 3 | Pi power off. Seat the Radioberry, pin 1 to pin 1. RF-IN open, RF-OUT on 50 ohms or open. Power on | Load the 10CL025 image and the driver, read the kernel log | Kernel log: `gateware upload and activation succeeded` |
 | 4 | Feel for hot parts for one minute | Start the program; record 60 s | Samples vary; reported FPGA type matches |
 | 5 | Receive antenna on RF-IN | AGENT_PLAN task 6 | WWV confirmed, ppm recorded |
 | 6 | Power off when told | AGENT_PLAN task 7 | Results pushed |
 
 ## Notes for the agent
 
-- **FPGA type.** Its marking is under a heat sink. Upstream's parts lists all give 10CL016, so load
-  that image first. The driver checks NSTATUS and CONF_DONE and logs `nstatus is low` or
-  `conf done is low` on failure. If it fails, stop and tell Alex before trying the 10CL025 image.
+- **FPGA type: 10CL025**, found on 2026-12-23. The 10CL016 image failed with `conf done is low`; the
+  10CL025 image loaded. The marking is under a heat sink, and upstream's parts lists say 10CL016.
 - After a load, the gateware reports its own type (1 = CL016, 2 = CL025) and version.
 - The driver creates `/dev/radioberry` even when the load failed. The device file is not proof.
 - **Sequence numbers prove less here than on the Juice.** The Pi program numbers packets itself, so
@@ -53,3 +52,21 @@ the Pi 5. **Nothing here has been run on real boards yet.**
 - 2026-12-23: steps 1 and 2 done. Pi 4 Model B Rev 1.1, 1 GB, Bookworm, kernel 6.12.119. Driver 4.02 and
   the program built with nothing extra to install; `python3-numpy` added for the client. The 10CL016
   image is in `/lib/firmware`. Sources and builds are in `~/rb` and `~/tools` on the Pi.
+- 2026-12-23: steps 3 and 4 done, gate G3 passed. Gateware 73.4. RF-IN open, 10 MHz, 48 kHz, gain 20 dB:
+  60 s with no gaps and no clipping, -101.5 dBFS in the full band (-148 dBFS/Hz). Changing the gain
+  moves the noise: -106.0 dBFS at -12 dB, -81.9 dBFS at 48 dB. The Pi reported no undervoltage.
+
+| Recording | Rate measured by the clock |
+|---|---|
+| 5 s | 48,095 |
+| 60 s | 48,006 |
+
+The excess is samples already waiting when the stream starts, so it shrinks with length.
+
+### Starting a session on the Pi
+
+```
+cd ~/rb/device_driver/driver && sudo dtoverlay -d . radioberry && sudo insmod radioberry.ko
+sudo chown root:rayven /dev/radioberry && sudo chmod 660 /dev/radioberry
+~/rb/device_driver/firmware/radioberry
+```

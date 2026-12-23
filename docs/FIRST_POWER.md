@@ -150,7 +150,7 @@ CL016 board: it holds one unlabelled FPGA image whose size (377,034 bytes) is ne
 | Before any change | no FTDI device on USB; port 1024 free (UDP and TCP); no SDR or WWV service running (`sdrplay` installed, inactive) |
 | Network interface names | wired is `eno1`; no `eth*` or `wlan*`. Docker's `veth*` names contain `eth`, so registration can still fire while a container runs |
 | Host program build | `39f6351` compiles on saga with nothing to install. The installer needs `/usr/sbin` on PATH, or it stops at `groupadd` |
-| Radioberry revision / FPGA | FPGA marking is under a heat sink and the order does not state it. Every upstream parts list (beta 1 to beta 5) gives 10CL016; not confirmed on this board |
+| Radioberry revision / FPGA | 10CL025, by loading: the 10CL016 image was refused, the 10CL025 image loaded. Board revision not read |
 | Juice revision / J1 | beta 2; J1 open. **VR1 is not fitted**, nor Q1, R1, R2, R21, R22 or C5, so the 12 V jack cannot make 5 V on this board |
 | Juice mod | Solder joins R19 to DB1 pin 5 and R18 to DB1 pin 3. Each pair is already one net in the beta 2 netlist, so it looks like a pad or trace repair; short check still to do |
 | Installed on saga | `39f6351` with the registration call removed from our build; `fpga=` left blank, so it refuses to start |
