@@ -31,7 +31,7 @@ the Pi 5. **Nothing here has been run on real boards yet.**
 | 3 | Pi power off. Seat the Radioberry, pin 1 to pin 1. RF-IN open, RF-OUT on 50 ohms or open. Power on | Load the 10CL025 image and the driver, read the kernel log | Kernel log: `gateware upload and activation succeeded` |
 | 4 | Feel for hot parts for one minute | Start the program; record 60 s | Samples vary; reported FPGA type matches |
 | 5 | Receive antenna on RF-IN | AGENT_PLAN task 6 | WWV confirmed, ppm recorded |
-| 6 | Power off when told | AGENT_PLAN task 7 | Results pushed |
+| 6 | Nothing | Stop the program and leave the Pi running (Alex, 2026-12-23: run it like a dev station) | Results pushed |
 
 ## Notes for the agent
 
