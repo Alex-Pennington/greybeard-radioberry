@@ -2,7 +2,7 @@
 
 Work in progress. This file is removed before the pull request is finished.
 
-- [ ] merge the review, remove its station line
+- [x] merge the review, remove its station line
 - [ ] findings 1, 5, 6, 12 (before a first key-up)
 - [ ] findings 2, 3, 7, 8, 9, 10, 11, 14 (before an unattended hour)
 - [ ] finding 4 (systemd unit, external cutoff)

@@ -1,6 +1,6 @@
 # Safety review of tools/rb_play.py, 2026-12-23
 
-Station: AAM402 / KY4OLB. Reviewed: pull request #11, branch `claude/radioberry-iq-sample-player-jy1unw` at `b85ab4e`:
+Reviewed: pull request #11, branch `claude/radioberry-iq-sample-player-jy1unw` at `b85ab4e`:
 `tools/rb_play.py`, with `tools/rb_tx_load.py` and `tools/rb_rx.py`. The player was not changed.
 
 **Everything here ran against a simulated radio on a 4-core x86-64 cloud computer.** Nothing ran on a Raspberry Pi
