@@ -226,6 +226,9 @@ In a separate check at 192 kHz a stall of 30.0 s lost nothing and one of 30.3 s 
 buffer costs little: 120 s at 48 kHz is 23 MB (`cs16`) or 46 MB (`cs24_32`) (C). A second stall before
 the backlog is written has less room.
 
+Ten minutes in real time at the largest setting (192 kHz `cs24_32` with audio, 60 s files) gave the same figures: 0.028,
+44 MB, no gaps, never more than one block waiting (M).
+
 The Radioberry client against a simulated radio, 20 s runs: 0.08, 0.12 and 0.17 at 48, 96 and 192 kHz, and 0.09, 0.12
 and 0.19 with `--audio`. **`--benchmark` does not include this cost**, which is far larger than the recorder's own.
 
