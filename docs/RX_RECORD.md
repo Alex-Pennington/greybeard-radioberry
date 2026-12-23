@@ -15,15 +15,17 @@ Raspberry Pi OS Bookworm, on a PC.
 ```
 SDR-PROGRAM | tools/rx_record.py --source stdin --rate 192000 --format cs16 --out-dir ~/rec
 tools/rx_record.py --source radioberry --freq 10000000 --rate 48000 --out-dir ~/rec --audio --audio-gain-db 45
+tools/rx_record.py --source sdrplay --freq 10000000 --out-dir ~/rec --audio --audio-offset-hz -10000
 tools/rx_record.py --source synthetic --seconds 30 --out-dir ~/rec --audio
 ```
 
 | Option | Meaning |
 |---|---|
-| `--source` | `stdin`, `radioberry`, or `synthetic` (a tone, to try the rest without a radio) |
+| `--source` | `stdin`, `radioberry`, `sdrplay` ([SDRPLAY.md](SDRPLAY.md)), or `synthetic` (a tone, to try the rest without a radio) |
 | `--rate` | I/Q samples per second. Audio needs a multiple of 48000. Radioberry: 48000, 96000, 192000 or 384000 |
 | `--format` | For `stdin`; see [formats](#iq-files) |
-| `--freq`, `--gain`, `--port` | Radioberry only, as in `rb_rx.py` |
+| `--freq`, `--gain`, `--port` | Radioberry, as in `rb_rx.py`. `--freq` also for the SDRplay |
+| `--serial`, `--tuner-offset-hz`, `--antenna`, `--lna-state`, `--if-gain-reduction` | SDRplay only: [SDRPLAY.md](SDRPLAY.md) |
 | `--mirrored` | `auto` (default: yes for the Radioberry, no for the others), `yes` or `no` |
 | `--out-dir`, `--name` | An existing directory, and the start of the file names |
 | `--file-seconds` | Length of each file, default 600, at most 3600 |
@@ -116,6 +118,7 @@ WAV sidecars use audio samples. Audio sample k is at I/Q sample k × rate / 4800
 - `stdin`: a pipe carries no information about loss. **Loss inside the SDR program shows only in its own
   messages and as drift.** If the disk stops for longer than the buffer, the recorder makes the pipe wait, and
   `input_held_back_s` in the run report is above 0. A live SDR program may have lost samples at that time.
+- SDRplay: gaps come from the API's sample numbers and from the program's own buffer: [SDRPLAY.md](SDRPLAY.md#losses).
 - Radioberry with the disk stopped for longer than the buffer: the samples are dropped and reported as a gap,
   cause `recorder too slow`.
 
@@ -333,7 +336,8 @@ length. Its sidecar then adds only gaps, time and checksum.
 | Fills lost samples with zeros, and gives only the totals (`lost_samples`, `unsized_gaps`) in its sidecar at the end | Position and length of each loss while it runs, and a way for this recorder to read them. Until then its losses are in the file as zeros and are **not** in `gaps` |
 | Tunes to dial + `--offset-hz` (default +10000) | Nothing: use `--audio-offset-hz -10000` here |
 
-None of this is written.
+None of this is written for `rsp2-record`. **For an SDRplay receiver use `--source sdrplay`** ([SDRPLAY.md](SDRPLAY.md)), which
+has its own program.
 
 To add a source of another kind, write a class like `Stdin` in `rx_record.py`; the comment above it gives the interface.
 
