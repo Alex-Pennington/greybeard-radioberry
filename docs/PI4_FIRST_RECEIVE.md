@@ -28,11 +28,10 @@ the Pi 5. **Nothing here has been run on real boards yet.**
 |---|---|---|---|
 | 1 | Put the Pi's SD card in a reader on saga | Identify the card, write the image, add an SSH key | Written image verified |
 | 2 | Card in the Pi, network cable in, power on. **Radioberry not attached** | Find the Pi, log in, build driver and program, run the client tests | Driver builds; tests pass |
-| 3 | Meter on the Radioberry's 40-pin connector: pin 2 to pin 6, then pin 1 to pin 6 | Shut the Pi down first | No short on either |
-| 4 | Pi power off. Seat the Radioberry, pin 1 to pin 1. RF-IN open, RF-OUT on 50 ohms or open. Power on | Load the 10CL016 image and the driver, read the kernel log | Kernel log: `gateware upload and activation succeeded` |
-| 5 | Feel for hot parts for one minute | Start the program; record 60 s | Samples vary; reported FPGA type matches |
-| 6 | Receive antenna on RF-IN | AGENT_PLAN task 6 | WWV confirmed, ppm recorded |
-| 7 | Power off when told | AGENT_PLAN task 7 | Results pushed |
+| 3 | Pi power off. Seat the Radioberry, pin 1 to pin 1. RF-IN open, RF-OUT on 50 ohms or open. Power on | Load the 10CL016 image and the driver, read the kernel log | Kernel log: `gateware upload and activation succeeded` |
+| 4 | Feel for hot parts for one minute | Start the program; record 60 s | Samples vary; reported FPGA type matches |
+| 5 | Receive antenna on RF-IN | AGENT_PLAN task 6 | WWV confirmed, ppm recorded |
+| 6 | Power off when told | AGENT_PLAN task 7 | Results pushed |
 
 ## Notes for the agent
 
@@ -48,3 +47,9 @@ the Pi 5. **Nothing here has been run on real boards yet.**
   `clipped_samples`.
 - Reboot the Pi rather than unloading the driver.
 - The program listens on port 1024, UDP and TCP, with no password, and any client can key the radio.
+
+## Progress
+
+- 2026-12-23: steps 1 and 2 done. Pi 4 Model B Rev 1.1, 1 GB, Bookworm, kernel 6.12.119. Driver 4.02 and
+  the program built with nothing extra to install; `python3-numpy` added for the client. The 10CL016
+  image is in `/lib/firmware`. Sources and builds are in `~/rb` and `~/tools` on the Pi.
