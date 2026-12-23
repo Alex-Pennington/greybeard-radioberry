@@ -15,6 +15,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import rb_play  # noqa: E402
 import rb_tx_load as tx  # noqa: E402
 import test_rb_play_review as review  # noqa: E402
 
@@ -350,6 +351,54 @@ class BothDead(Base):
         self.wait_keyed(radio)
         p.terminate()
         self.assertEqual(p.wait(10), 1)
+
+
+class Refusals(Base):
+    """Findings 13, 15, 16 and 17."""
+
+    def test_another_cut_command_is_told_and_logged(self):
+        radio = self.new_radio()
+        for tool, args, log in (("rb_play", [self.iq(0.3)], self.log),
+                                ("rb_tx_load", ["--key", "0.3"], lambda: self.read("t.iq.json"))):
+            with self.subTest(tool):
+                self.assertEqual(self.start_tool(radio, *args, cut="true", tool=tool).wait(20), 0)
+                self.assertIn("WARNING: the cutoff will run 'true'", self.errors())
+                self.assertEqual(log()["cut_command"], "true")
+
+    def read(self, name):
+        with open(os.path.join(self.dir, name)) as f:
+            return json.load(f)
+
+    def test_the_cutoffs_limit_is_within_max_key_seconds(self):
+        self.assertAlmostEqual(rb_play.limits(3600)[1], 3606.6)
+        radio = self.new_radio()
+        for name in ("57.iq", "1.iq"):
+            extra = [] if name == "57.iq" else ["--max-key-seconds", "4"]
+            self.assertEqual(self.start_tool(radio, self.iq(float(name[:-3]), name=name), *extra).wait(20), 2)
+            self.assertIn("could stay keyed", self.errors())
+        self.assertEqual(radio.received, [])
+
+    def test_no_shortened_options(self):
+        radio = self.new_radio()
+        full = "--dummy-load-confirmed"
+        c = [w.replace(full, "--dum") for w in review.st.command(radio, self.dir, self.iq(0.3))]
+        load = [sys.executable, os.path.join(HERE, "rb_tx_load.py"), "--dum", "--tx-freq", "10000000", "--rx-freq", "9999000",
+                "--out", os.path.join(self.dir, "t"), "--port", str(radio.port), "--cut-command", "true"]
+        for args in (c, load):
+            p = subprocess.run(args, capture_output=True, text=True, timeout=20)
+            self.assertEqual(p.returncode, 2)
+            self.assertIn("--dum", p.stderr)
+        self.assertEqual(radio.received, [])
+
+    def test_damaged_files_are_refused_without_a_traceback(self):
+        x, w = self.iq(0.1), os.path.join(self.dir, "a.wav")
+        with open(x + ".json", "w") as f:
+            f.write("[" * 200000)
+        with open(w, "wb") as f:            # the first chunk is longer than the file
+            f.write(b"RIFF\x24\0\0\0WAVEjunk\xf0\xff\xff\xff" + bytes(20))
+        for path in (x, w):
+            with self.subTest(path), self.assertRaises(rb_play.FileRefused):
+                rb_play.Source(path)
 
 
 class Gaps(Base):

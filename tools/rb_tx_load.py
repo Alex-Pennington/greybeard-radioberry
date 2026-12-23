@@ -102,6 +102,11 @@ def cut_mark(port):
     return f"/dev/shm/rb_cut.{port}"
 
 
+def warn_cut_command(program, command):
+    if command != CUT:
+        print(f"{program}: WARNING: the cutoff will run '{command}', not the FPGA reset '{CUT}'", file=sys.stderr, flush=True)
+
+
 def check_not_cut(port, restarted):
     path = cut_mark(port)
     if restarted and os.path.exists(path):
@@ -442,7 +447,7 @@ class LoadTest(rb_rx.Receiver):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     p.add_argument("--dummy-load-confirmed", action="store_true",
                    help="required: load on RF-OUT, no antenna, no amplifier")
     p.add_argument("--tx-freq", type=int, required=True)
@@ -472,6 +477,7 @@ def main():
 
     t, code = None, 0
     try:
+        warn_cut_command("rb_tx_load", a.cut_command)
         check_not_cut(a.port, a.restarted_after_cut)
         t = LoadTest(a)
         radio = t.discover()
@@ -492,7 +498,7 @@ def main():
             "amp": a.amp, "tones": a.tone, "key_s": a.key, "key_start_sample": marks[0], "key_end_sample": marks[1],
             "samples": t.samples, "sequence_gaps": t.gaps, "clipped_samples": t.clipped,
             "key_reported_packets": t.key_active_seen, "unkey_confirmed": t.unkey_confirmed,
-            "unkey_reason": t.unkey_reason, **t.cut.system, "radio": radio}
+            "unkey_reason": t.unkey_reason, "cut_command": a.cut_command, **t.cut.system, "radio": radio}
     with open(a.out + ".json", "w") as f:
         json.dump(meta, f, indent=1)
     print(json.dumps(meta))

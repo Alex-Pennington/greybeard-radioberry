@@ -164,7 +164,7 @@ class Source:
                 if rest:
                     raise FileRefused("not a whole number of samples")
                 self.data_at, self.samples = 0, self.frames
-        except (OSError, EOFError, ValueError, AttributeError, wave.Error) as e:
+        except (OSError, EOFError, ValueError, AttributeError, RuntimeError, wave.Error) as e:    # RuntimeError: nested too deep
             raise FileRefused(f"{self.name}: {e}") from e
         except FileRefused as e:
             raise FileRefused(f"{self.name}: {e}") from None
@@ -467,8 +467,8 @@ class Player(tx.LoadTest):
                 raise RadioError("the file reader stalled for 0.5 s")
 
     def play(self, source, planned):
-        limit = planned * 1.001 + 1
-        self.cut = cut = tx.Cutoff(self.a.cut_command, limit + tx.QUIET + 1.5, self.a.port, self.log)
+        limit, cutoff_limit = limits(planned)
+        self.cut = cut = tx.Cutoff(self.a.cut_command, cutoff_limit, self.a.port, self.log)
         unkeyed = True
         self.reader = reader = Reader(source)
         try:
@@ -587,11 +587,23 @@ def planned_seconds(source):
     return math.ceil(source.samples / PACKET) * EP2_PERIOD + (LEAD + TAIL) * EP2_PERIOD
 
 
+def limits(planned):
+    """The longest key time that the player allows itself, and then the cutoff's limit: the longest there can be."""
+    own = planned * 1.001 + 1
+    return own, own + tx.QUIET + 1.5
+
+
+def longest_seconds(sources):
+    """As above for all files. Only one can run late, because the player stops at the first fault."""
+    planned = [planned_seconds(s) for s in sources]
+    return sum(planned) + max(limits(p)[1] - p for p in planned)
+
+
 def transmit(a, source, rest, stop):
     """Rest, warm up, play one file and log it. Returns the exit code."""
     planned = planned_seconds(source)
     record = {**source.report, "drive": a.drive, "planned_key_seconds": round(planned, 3), "duty_limit": a.duty,
-              "cutoff": "not armed", "result": "started: no end was recorded"}
+              "cut_command": a.cut_command, "cutoff": "not armed", "result": "started: no end was recorded"}
     path = os.path.join(a.log_dir, f"rb_play_{datetime.datetime.now(datetime.timezone.utc):%Y%m%dT%H%M%S_%f}.json")
     result, code, player = "ok", 0, None
     cpu = began = None
@@ -646,14 +658,14 @@ def transmit(a, source, rest, stop):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     p.add_argument("files", nargs="+", help="WAV (48 kHz mono), or I/Q with a sidecar FILE.json")
     p.add_argument("--check", action="store_true", help="only read the files and print their levels; no radio")
     p.add_argument("--dummy-load-confirmed", action="store_true", help="required: load on RF-OUT, no antenna, no amplifier")
     p.add_argument("--tx-freq", type=int, help="Hz")
     p.add_argument("--drive", type=int, default=0, help="0 to 255; the radio uses the top 4 bits; 0 still transmits")
     p.add_argument("--peak", type=float, help="scale each file to this largest magnitude, up to 1; default: as it is")
-    p.add_argument("--max-key-seconds", type=float, default=60, help="refuse longer files (default 60, at most 3700)")
+    p.add_argument("--max-key-seconds", type=float, default=60, help="refuse a file that could stay keyed longer: about 3 s more than its length (default 60, at most 3700)")
     p.add_argument("--max-total-seconds", type=float,
                    help="refuse files that need more key time than this together (default: --max-key-seconds)")
     p.add_argument("--external-cutoff-confirmed", action="store_true",
@@ -695,18 +707,19 @@ def main():
     try:
         if not a.check:
             rb_rx.hold_radio(a.port)
+            tx.warn_cut_command("rb_play", a.cut_command)
             tx.check_not_cut(a.port, a.restarted_after_cut)
         sources = [Source(f) for f in a.files]
-        total = sum(map(planned_seconds, sources))
+        total = longest_seconds(sources)
         if not a.check and total > a.max_total_seconds:
-            raise FileRefused(f"needs {total:.1f} s keyed for all files; the limit is {a.max_total_seconds:.0f}: "
+            raise FileRefused(f"could stay keyed {total:.1f} s for all files; the limit is {a.max_total_seconds:.0f}: "
                               "see --max-key-seconds and --max-total-seconds")
         if not a.check and total > BENCH_SECONDS and not a.external_cutoff_confirmed:
-            raise FileRefused(f"needs {total:.1f} s keyed for all files; above {BENCH_SECONDS:.0f} s "
+            raise FileRefused(f"could stay keyed {total:.1f} s for all files; above {BENCH_SECONDS:.0f} s "
                               "--external-cutoff-confirmed is required, because a hung Pi stays keyed: docs/RB_PLAY.md")
         for s in sources:
-            if not a.check and planned_seconds(s) > a.max_key_seconds:
-                raise FileRefused(f"{s.name}: needs {planned_seconds(s):.1f} s keyed; "
+            if not a.check and longest_seconds([s]) > a.max_key_seconds:
+                raise FileRefused(f"{s.name}: could stay keyed {longest_seconds([s]):.1f} s; "
                                   f"--max-key-seconds is {a.max_key_seconds:.0f}")
             s.scan(stop)
             s.set_level(a.peak)
