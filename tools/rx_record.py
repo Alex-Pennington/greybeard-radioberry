@@ -24,6 +24,7 @@ import select
 import signal
 import struct
 import sys
+import tempfile
 import threading
 import time
 
@@ -616,6 +617,87 @@ def record(source, directory, stop, name="rx", file_seconds=600, seconds=None, a
     return report, code
 
 
+# --benchmark: what this recorder needs on this machine. No radio.
+
+class BenchmarkSource(Synthetic):
+    """A tone in real time, made beforehand so that it costs only a copy. Like a radio, it cannot wait."""
+    live = True
+
+    def __init__(self, rate, fmt, seconds):
+        super().__init__(rate, 1800, seconds)
+        dtype, zero, full, _, _ = FORMATS[fmt]
+        self.format, self.most_waiting, self.lost_at = fmt, 0, None
+        self.tone_samples = np.empty((2 * rate, 2), dtype)
+        for n in range(0, 2 * rate, 1000):     # in pieces, or this would set the peak memory
+            piece = self.tone_samples[n:n + 1000]
+            piece[:] = Synthetic.samples(self, n, n + len(piece)) / 2**15 * full + zero
+
+    def samples(self, first, end):             # as a source: from the samples made before
+        at = first % self.rate
+        return self.tone_samples[at:at + end - first].copy()
+
+    def run(self, emit, stop):
+        feed = emit.__self__
+
+        def watched(*block):
+            emit(*block)
+            self.most_waiting = max(self.most_waiting, feed.queue.qsize())
+            if feed.lost and self.lost_at is None:
+                self.lost_at = time.monotonic()
+        super().run(watched, stop)
+
+
+def peak_memory_mb():
+    """Of this process so far. getrusage() is no use: it starts from the parent's peak."""
+    with open("/proc/self/status") as f:
+        return next(round(int(line.split()[1]) * 1024 / 1e6, 1) for line in f if line.startswith("VmHWM:"))
+
+
+def benchmark(directory, stop, rate, fmt, file_seconds, seconds, audio, min_free, buffer_seconds, log):
+    """Record normally, then again with a disk that stops until a block is lost: (figures, exit code).
+
+    The files go to a temporary directory in the given one and are deleted. A Radioberry's packets cost extra.
+    """
+    def run(source, name):
+        return record(source, where, stop, name, file_seconds, None, audio, None, 0, 0.0, None, min_free,
+                      buffer_seconds, log)
+
+    figures = {"machine": os.uname().machine, "python": sys.version.split()[0], "numpy": np.__version__,
+               "rate": rate, "format": fmt, "audio": audio, "seconds": seconds, "buffer_seconds": buffer_seconds}
+    with tempfile.TemporaryDirectory(prefix="rx-benchmark-", dir=directory) as where:
+        source = BenchmarkSource(rate, fmt, seconds)
+        report, code = run(source, "normal")
+        figures["result"] = report["result"]
+        if code or stop.why:
+            return figures, code
+        written = sum(f.stat().st_size for f in os.scandir(where))
+        figures.update(cpu_s_per_signal_s=report["cpu_s_per_signal_s"], peak_memory_mb=peak_memory_mb(),
+                       disk_write_mb_per_s=round(written / report["seconds"] / 1e6, 4),
+                       gap_count=report["gap_count"], most_waiting_s=source.most_waiting / BLOCKS_PER_SECOND)
+
+        source, real_put, stall = BenchmarkSource(rate, fmt, math.inf), Rolling.put, []
+
+        def stalled_put(self, data):
+            if not stall:
+                stall.append(time.monotonic())
+                while source.lost_at is None and not stop.why:
+                    time.sleep(0.01)
+                if not stop.why:
+                    stop.why = "benchmark"
+                stall.append(time.monotonic())
+            real_put(self, data)
+        Rolling.put = stalled_put
+        try:
+            report, code = run(source, "stalled")
+        finally:
+            Rolling.put = real_put
+        figures["result"] = report["result"]
+        if source.lost_at and not code:
+            figures.update(result="done", longest_stall_s=round(source.lost_at - stall[0], 2),
+                           catch_up_s=round(time.monotonic() - stall[1], 2), peak_memory_full_buffer_mb=peak_memory_mb())
+    return figures, code
+
+
 def main():
     a = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     a.add_argument("--source", choices=["stdin", "radioberry", "synthetic"], required=True)
@@ -637,6 +719,8 @@ def main():
     a.add_argument("--audio-gain-db", type=float, default=0.0, help="0: full-scale I/Q gives full-scale audio")
     a.add_argument("--min-free-gb", type=float, default=2.0, help="stop when less is free (default 2)")
     a.add_argument("--buffer-seconds", type=float, default=30, help="signal held in memory while the disk is slow")
+    a.add_argument("--benchmark", action="store_true",
+                   help="synthetic: measure what recording needs on this machine, print it as one JSON line, keep no files")
     args = a.parse_args()
     if args.rate <= 0:
         a.error("--rate must be positive")
@@ -659,6 +743,8 @@ def main():
             a.error("the audio band is outside the I/Q band")
     if args.audio_stdout and sys.stdout.isatty():
         a.error("--audio-stdout needs a pipe or a file, not a terminal")
+    if args.benchmark and (args.source != "synthetic" or args.audio_stdout):
+        a.error("--benchmark needs --source synthetic, and no --audio-stdout")
     if args.source == "stdin":
         if not args.format:
             a.error("--source stdin needs --format")
@@ -684,6 +770,12 @@ def main():
 
     def log(text):
         messages.put(f"rx_record: {text}\n".encode())
+    if args.benchmark:
+        figures, code = benchmark(args.out_dir, stop, args.rate, args.format or "cs16", args.file_seconds,
+                                  args.seconds or 20, args.audio, args.min_free_gb * 1e9, args.buffer_seconds, log)
+        print(json.dumps(figures), flush=True)
+        messages.close(2)
+        return code
     report, code = record(
         source, args.out_dir, stop, args.name, args.file_seconds, args.seconds, args.audio,
         1 if args.audio_stdout else None, args.audio_offset_hz, args.audio_gain_db,
