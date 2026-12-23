@@ -40,13 +40,13 @@ class FakeRadio(threading.Thread):
         z = self.amp * np.exp(2j * np.pi * self.tone * n / self.rate)
         i = np.clip(np.round(z.real * 2**23), -2**23, 2**23 - 1).astype(int)
         q = np.clip(np.round(z.imag * 2**23), -2**23, 2**23 - 1).astype(int)
-        out = b"\xef\xfe\x01\x06" + struct.pack(">I", seq)
-        for f in range(2):
-            out += b"\x7f\x7f\x7f" + bytes([self.key, int(self.overload), 0, 0, 0])
-            for k in range(f * 63, f * 63 + 63):
-                out += int(i[k]).to_bytes(3, "big", signed=True)
-                out += int(q[k]).to_bytes(3, "big", signed=True) + b"\0\0"
-        return out
+        body = np.zeros((126, 8), np.uint8)
+        for col, v in ((0, i), (3, q)):
+            for b in range(3):
+                body[:, col + b] = (v >> (16 - 8 * b)) & 0xFF
+        head = b"\x7f\x7f\x7f" + bytes([self.key, int(self.overload), 0, 0, 0])
+        return (b"\xef\xfe\x01\x06" + struct.pack(">I", seq) + head + body[:63].tobytes()
+                + head + body[63:].tobytes())
 
     def run(self):
         peer, started, seq = None, None, 0
@@ -63,7 +63,10 @@ class FakeRadio(threading.Thread):
             except socket.timeout:
                 pass
             if started is not None and not self.silent:
-                while seq * 126 < (time.monotonic() - started) * self.rate:
+                # At most 20 at a time, so a slow computer still reads the stop packet.
+                for _ in range(20):
+                    if seq * 126 >= (time.monotonic() - started) * self.rate:
+                        break
                     if seq not in self.drop:
                         self.sock.sendto(self.packet(seq), peer)
                     seq += 1
