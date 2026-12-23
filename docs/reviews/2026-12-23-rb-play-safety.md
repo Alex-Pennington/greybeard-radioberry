@@ -8,7 +8,8 @@ or a Radioberry. "Read" means found by reading the code only. "Unproven" means n
 
 ## Verdict
 
-The normal ways out are sound: 456 injected exceptions and 72 signals at random moments all ended unkeyed or cut.
+The normal ways out are sound: 456 injected exceptions, and 72 signals at random moments of a run
+(26 of them while keyed), all ended unkeyed or cut.
 **The last line of defence is weak.** The cutoff runs its command once and does not look at the result. If that
 one try fails, the radio stays keyed and the log can say "fired".
 
@@ -36,11 +37,11 @@ Lines are in `tools/rb_play.py` at `b85ab4e` unless another file is named. Each 
 | 4 | **Both processes killed or paused: keyed for good.** `killall -9 python3`, the out-of-memory killer, a frozen service group or a hung Pi | 289-309 | `test_04_*` | Run it as a systemd service with the cut command in `ExecStopPost=`, and use the Pi's hardware watchdog. Unproven: what the FPGA does when the Pi resets. An external cutoff is the only full answer |
 | 2 | **"Unkeyed" means only "samples still arrived".** If the radio program goes on sending but no longer takes packets, the player says `ok`, exit code 0, cutoff "not needed", with the radio keyed | 525, 530 | `test_02_*` | First find out on the bench whether received packets show the key state (see "First on the real radio"). If so, wait for it to clear, else cut. If not, write `"unkey_confirmed": false` |
 | 3 | **A paused cutoff is not woken.** The check at line 318 reports a pause only once, and `keyed()` has used it up. If the radio also fails to confirm the unkeying, no cut comes. The player waits 10 s and exits 5 | 340-341 | `test_03_*` | Always send SIGCONT in `finish()`. Tried on a copy: passes |
-| 7 | **The lock is on the state file.** With another `--state`, another user's home, or after the file was deleted, a second player runs. In 5 of 5 tries it made the first lose the stream, and the FPGA was reset. `rb_tx_load.py` and `rb_rx.py` take no lock at all | 583-587 | `test_07_*` (2 tests) | Lock something fixed, such as the abstract socket `rb_play.<port>`, in all the tools. Tried on a copy: passes |
+| 7 | **The lock is on the state file.** With another `--state`, another user's home, or after the file was deleted, a second player starts. In 5 of 5 tries it made the first lose the stream, and the FPGA was reset. The second did not key, but only because the first one's stop packet spoiled its rate check. `rb_tx_load.py` and `rb_rx.py` take no lock at all | 583-587 | `test_07_*` (2 tests) | Lock something fixed, such as the abstract socket `rb_play.<port>`, in all the tools. Tried on a copy: passes |
 | 8 | **A full disk, or a power cut at the wrong moment, wipes the rest period.** `book()` empties the file before it writes. An empty file counts as no rest | 609-614, 598 | `test_08_*` | Write a second file, then `os.replace()`, after fix 7 has moved the lock. Tried on a copy: passes |
 | 9 | **There is no limit on the total.** `--max-key-seconds` is per file. 4 files under a 1 s limit gave 3.6 s of key time. At `--duty 0.9`, ten one-hour files are accepted with under 7 minutes of rest between them | 729-732, 741 | `test_09_*` | Compare the sum of all files with `--max-key-seconds`, or add `--max-total-seconds` |
 | 10 | **Gaps in the signal are reported only at the end.** Three gaps early in an hour are not mentioned for an hour, and it plays on | 497-500, 663 | `test_10_*` | Stop at the first underrun unless an option allows it. Do not print while keyed: a blocked terminal would hold up the packets |
-| 14 | **It runs at normal priority** and can be paged out. See question 5 | 725 | `load.py` figures below | Real-time priority for the player, a higher one for the cutoff, and `mlockall` |
+| 14 | **It runs at normal priority** and can be paged out. See question 5 | 725 | Question 5 | Real-time priority for the player, a higher one for the cutoff, and `mlockall` |
 | 11 | **Slow drift of the receive delay overfills the radio, and the player reports success.** A 2 ms jump counts as lost samples; coming back at 0.5 ms a second is not counted. The buffer overflowed once in 5 simulated minutes and 4 times in 20. No underrun, no late packet, exit code 0 | 412-416 | `test_11_*` | Measure the delay against one fixed smallest delay, not against the last second. **The drift pattern is made up**; whether a Pi does this is unproven |
 
 ### Can wait
@@ -80,7 +81,7 @@ says so, read from the code. The time the real `sudo` and `pinctrl` need is not 
 | File overwritten while playing | Plays on | Finding 5 | - |
 | Radio program silent or gone; also when it restarts, since it then waits for a start packet | Yes | Player stops after 0.5 s; unkeying is not confirmed, so the cutoff fires | 0.51 to unkeyed packets, 1.05 to the cut |
 | **Radio program sends but takes nothing** | **No** | - | **For ever** (finding 2) |
-| A second client starts | Yes | The first player loses the stream, then as above. Between, both send key states. What the real radio program does is unproven | 1.05 |
+| A second client starts | Yes | The first player loses the stream, then as above. Between, both send key states. What the real radio program does is unproven | 1.05 (read) |
 
 ## 2. More power than asked
 
@@ -106,7 +107,7 @@ says so, read from the code. The time the real `sudo` and `pinctrl` need is not 
 | Restarting the Pi | Holds | Holds: only time since the start counts as rest |
 | Losing, deleting or editing the state file, or `--state` | Holds | **Passed** (findings 7, 8). Damaged text is refused, but an empty file means no rest |
 | Clock step | Holds | Holds (read) |
-| Two copies | **Both run** with two state files | **Passed** (finding 7) |
+| Two copies | Refused with one state file. With two, nothing refuses the second; in 5 tries only luck kept it from keying (finding 7) | **Not enforced** between them (finding 7) |
 
 The total planned length has no limit at all (finding 9).
 
@@ -184,7 +185,8 @@ RB_PLAY_TOOLS=/path/to/checkout-of-11/tools python3 tools/test_rb_play_review.py
 ```
 
 17 tests, **all 17 fail** at `b85ab4e`. Each says what a safe player would do. On a scratch copy with the small fixes for
-1, 3, 5, 7, 8 and 12, the 9 tests of those findings pass. `test_04` cannot pass by a change inside the
+1, 3, 5, 7, 8 and 12, the 9 tests of those findings pass. The author's tests pass on it too, after one
+change: `test_rb_play.py:446` states a file peak of 0.5 that is slightly below the real one, and fix 5 refuses that. `test_04` cannot pass by a change inside the
 program alone. Without `rb_play.py` the file is skipped, as on main today. **Once #11 is merged, the
 suite on main fails until the faults are fixed.**
 
