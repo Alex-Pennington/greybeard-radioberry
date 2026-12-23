@@ -6,6 +6,7 @@ for c in $(grep -oP '^class \\K\\w+' tools/test_rb_tx_safety.py); do python3 too
 """
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -63,11 +64,11 @@ class Base(review.Base):
     def kill_later(self, pid):
         self.addCleanup(lambda: os.path.exists(f"/proc/{pid}") and os.kill(pid, signal.SIGKILL))
 
-    def until(self, test, seconds, why):
+    def until(self, test, seconds, why, errors=None):
         end = time.monotonic() + seconds
         while not test():
             if time.monotonic() > end:
-                self.fail(f"{why}. The program said: {self.errors()}")
+                self.fail(f"{why}. The program said: {(errors or self.errors)()}")
             time.sleep(0.02)
 
 
@@ -284,6 +285,16 @@ rb_tx_load.Cutoff.beat = beat""")
         self.assertEqual((self.log()["real_time_priority"], self.log()["memory_locked"]),
                          ("NO: Operation not permitted", "NO: test"))
 
+    def test_the_player_is_never_above_its_cutoff(self):
+        """A system that allows priority 10 but not 20."""
+        radio = self.new_radio()
+        p = self.start_tool(radio, self.iq(3), patch="""
+real = rb_tx_load.real_time
+rb_tx_load.real_time = lambda n: "NO: test" if n > 10 else real(n)""")
+        self.wait_keyed(radio)
+        self.assertEqual(os.sched_getscheduler(p.pid), os.SCHED_OTHER)
+        self.assertEqual(p.wait(20), 0)
+
     def test_the_cutoff_has_the_higher_priority(self):
         code = "import rb_tx_load as t; print(t.real_time(t.CUTOFF_PRIORITY), t.lock_memory())"
         if subprocess.run([sys.executable, "-c", code], cwd=HERE, capture_output=True, text=True).stdout != "None None\n":
@@ -432,18 +443,14 @@ class Gaps(Base):
         radio = self.new_radio()
         r, w = os.pipe()
         self.addCleanup(lambda: (os.close(r), os.close(w)))
-        os.set_blocking(w, False)
-        try:
-            while True:
-                os.write(w, bytes(4096))
-        except BlockingIOError:
-            os.set_blocking(w, True)
         args = review.st.command(radio, self.dir, "--cut-command", f"touch {self.cut}", self.iq(3))
         p = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=w)
         self.addCleanup(lambda: (p.kill(), p.wait()))
-        self.wait_keyed(radio)
+        self.until(lambda: radio.heard_keyed > 120, 15, "never keyed", lambda: os.read(r, 9999))
+        while select.select([], [w], [], 0)[1]:         # now fill it; the write end can block, as a terminal does
+            os.write(w, bytes(4096))
         self.gap(p)
-        self.until(lambda: not radio.keyed, 6, "still keyed")
+        self.until(lambda: not radio.keyed, 6, "still keyed", str)
         self.assertFalse(os.path.exists(self.cut))
         self.assertEqual(radio.fpga.underruns, 1)
 

@@ -3,6 +3,9 @@
 Reviewed: pull request #11, branch `claude/radioberry-iq-sample-player-jy1unw` at `b85ab4e`:
 `tools/rb_play.py`, with `tools/rb_tx_load.py` and `tools/rb_rx.py`. The player was not changed.
 
+**Afterwards the faults were fixed** as far as a program can; see [RB_PLAY.md](../RB_PLAY.md). The text below is about the
+player as it was. `test_04` was replaced by class `BothDead` in `tools/test_rb_tx_safety.py`.
+
 **Everything here ran against a simulated radio on a 4-core x86-64 cloud computer.** Nothing ran on a Raspberry Pi
 or a Radioberry. "Read" means found by reading the code only. "Unproven" means nobody has shown it.
 

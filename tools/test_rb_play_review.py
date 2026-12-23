@@ -58,6 +58,8 @@ class Base(unittest.TestCase):
     def setUp(self):
         d = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(d.cleanup)
+        # A cutoff never gives up, and its cut command fails once the folder is gone.
+        self.addCleanup(subprocess.run, ["pkill", "-9", "-f", d.name])
         self.dir, self.cut = d.name, os.path.join(d.name, "cut")
 
     def new_radio(self, **kw):

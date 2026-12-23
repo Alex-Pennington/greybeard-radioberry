@@ -237,7 +237,8 @@ class Cutoff:
                 os._exit(10)
         signal.pthread_sigmask(signal.SIG_SETMASK, old)
         os.close(r)
-        real_time(PRIORITY)
+        if not missing["real_time_priority"]:       # never this process alone, above its cutoff
+            real_time(PRIORITY)
         os.set_blocking(self.w, False)      # a stopped cutoff must not block the player while keyed
         self.code = None
         self.state = "not armed"

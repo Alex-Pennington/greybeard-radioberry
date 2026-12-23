@@ -29,6 +29,8 @@ class Run(unittest.TestCase):
         self.addCleanup(lambda: (setattr(self.radio, "quit", True), self.radio.join()))
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
+        # A cutoff never gives up, and its cut command fails once the folder is gone.
+        self.addCleanup(subprocess.run, ["pkill", "-9", "-f", d.name])
         self.dir = d.name
         self.cut = os.path.join(d.name, "cut")
 
