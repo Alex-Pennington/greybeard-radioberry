@@ -27,7 +27,7 @@ PLAYER = os.path.join(HERE, "rb_play.py")
 
 
 class Fpga:
-    """The transmit buffer as docs/RB_PLAY_NOTES.md (branch pool/radioberry-player-1223-9c23) describes it.
+    """The transmit buffer as docs/RB_PLAY_NOTES.md describes it.
     Times are in samples of the radio's own clock."""
 
     def __init__(self, key_delay=0):

@@ -4,9 +4,8 @@ Station: AAM402 / KY4OLB. `rb_play.py` plays prepared test signals of up to one 
 Radioberry on a Raspberry Pi 4.
 
 **Status: tested against a simulated radio only.** It has never run on a Pi or keyed a real radio. The
-simulated radio copies what [the notes](https://github.com/Alex-Pennington/greybeard-radioberry/blob/pool/radioberry-player-1223-9c23/docs/RB_PLAY_NOTES.md)
-found in the upstream source ("the notes" below: `docs/RB_PLAY_NOTES.md` on the branch
-`pool/radioberry-player-1223-9c23`). The notes cover gateware 73.3; the board reports 73.4. So whatever
+simulated radio copies what [the notes](RB_PLAY_NOTES.md) found in the upstream source ("the notes" below:
+`docs/RB_PLAY_NOTES.md`, from reading only; nothing in them was run). The notes cover gateware 73.3; the board reports 73.4. So whatever
 rests on them is unproven on this board.
 
 ## Use

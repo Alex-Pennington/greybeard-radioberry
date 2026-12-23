@@ -5,7 +5,7 @@ Tested against a simulated radio only. Use, limits and first steps: docs/RB_PLAY
 
 Input: a 48 kHz mono PCM WAV file, sent as upper sideband, or a complex I/Q file with a JSON sidecar.
 The file is streamed from disk. Packets follow the radio's own sample clock: one is sent for each one
-received. "The notes" below are docs/RB_PLAY_NOTES.md on the branch pool/radioberry-player-1223-9c23.
+received. "The notes" below are docs/RB_PLAY_NOTES.md.
 
 The PA, tuner and filter bits cannot be set. A separate process resets the FPGA if this program dies,
 stalls for 0.5 s or stays keyed past the end planned from the file's length.
