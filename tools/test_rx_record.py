@@ -375,6 +375,29 @@ class Command(Base):
             self.assertEqual(p.returncode, 2, bad)
 
 
+class Benchmark(Base):
+    def test_one_json_line_and_nothing_left_behind(self):
+        for fmt, audio in (("cs16", False), ("cs24_32", True)):
+            p = subprocess.run([sys.executable, TOOL, "--source", "synthetic", "--benchmark", "--format", fmt,
+                                "--seconds", "2", "--buffer-seconds", "2", "--out-dir", self.dir,
+                                "--min-free-gb", "0.1", *(["--audio"] if audio else [])],
+                               capture_output=True, timeout=60)
+            self.assertEqual((p.returncode, p.stdout.count(b"\n")), (0, 1), p.stderr)
+            r = json.loads(p.stdout)
+            want = 48000 * (4 if fmt == "cs16" else 8) + audio * 96000
+            self.assertAlmostEqual(r["write_bytes_per_s"], want, delta=100)
+            self.assertAlmostEqual(r["longest_stall_s"], 2, delta=0.2)
+            self.assertGreater(r["cpu_s_per_signal_s"], 0)
+            self.assertGreaterEqual(r["peak_rss_buffer_full_mb"], r["peak_rss_mb"])
+            self.assertEqual("radioberry_decode_cpu_s_per_signal_s" in r, fmt == "cs24_32")
+            self.assertEqual(os.listdir(self.dir), [])
+
+    def test_it_opens_no_radio(self):
+        p = subprocess.run([sys.executable, TOOL, "--source", "radioberry", "--freq", "10000000", "--benchmark",
+                            "--out-dir", self.dir], capture_output=True, timeout=30)
+        self.assertEqual(p.returncode, 2)
+
+
 class FakeRadioRun(Command):
     """The real client code against test_rb_rx.FakeRadio: a simulated radio, not a Radioberry."""
 
