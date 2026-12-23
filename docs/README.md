@@ -4,6 +4,7 @@
 |---|---|
 | [interfaces.md](interfaces.md) | Wiring between the parts: Juice to controller protocol, LPF codes, LPF header, T/R keying, bias, SWR bridge, ATU-100 relay lines |
 | [RX_RECORD.md](RX_RECORD.md) | Continuous I/Q and audio recorder, `tools/rx_record.py`: use, file format, disk use, first steps |
+| [../amp-controller/README.md](../amp-controller/README.md) | Our Arduino amp and filter controller, which replaces the RB2AMPController |
 | [sources.md](sources.md) | Every source used, with commit or read date and license |
 | [parts/radioberry.md](parts/radioberry.md) | Radioberry 2.x radio board |
 | [parts/radioberry-juice.md](parts/radioberry-juice.md) | Radioberry Juice USB carrier and host software |
