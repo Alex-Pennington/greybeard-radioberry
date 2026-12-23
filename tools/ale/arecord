@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""Stands in for arecord when ale-scan runs on the Radioberry: copies audio from rb_ale_radio.py's socket (-D)."""
+import socket
+import sys
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+try:
+    s.connect(sys.argv[sys.argv.index("-D") + 1])
+    while True:
+        b = s.recv(8192)
+        if not b:
+            break
+        sys.stdout.buffer.write(b)
+        sys.stdout.buffer.flush()
+except (OSError, ValueError, IndexError) as e:
+    print(f"arecord (Radioberry): {e}", file=sys.stderr)
+    sys.exit(1)
