@@ -6,17 +6,16 @@ finding's number in the report. Everything runs against a simulated radio; no re
 rb_play.py is not on main yet. Point RB_PLAY_TOOLS at the tools folder of a checkout that has it:
     RB_PLAY_TOOLS=/path/to/tools python3 tools/test_rb_play_review.py
 """
-import errno
+import glob
 import json
 import os
+import resource
 import signal
 import subprocess
 import sys
 import tempfile
 import time
-import types
 import unittest
-from unittest import mock
 
 import numpy as np
 
@@ -84,6 +83,10 @@ class Base(unittest.TestCase):
             self.assertLess(time.monotonic(), end, "never keyed")
             time.sleep(0.01)
 
+    def log(self):
+        with open(sorted(glob.glob(os.path.join(self.dir, "rb_play_*.json")))[-1]) as f:
+            return json.load(f)
+
     def cutoff_pid(self, p):
         with open(f"/proc/{p.pid}/task/{p.pid}/children") as f:
             return int(f.read().split()[0])
@@ -116,9 +119,11 @@ class StaysKeyed(Base):
         radio = self.new_radio()
         p = self.start(radio, self.iq(10), cut="false")
         self.wait_keyed(radio)
+        pid = self.cutoff_pid(p)
+        self.addCleanup(lambda: os.path.exists(f"/proc/{pid}") and os.kill(pid, signal.SIGKILL))
         radio.silent = True
-        out, _ = p.communicate(timeout=20)
-        self.assertNotEqual(json.loads(out)["cutoff"], "fired", "the command failed, the log says that it cut")
+        self.assertEqual(p.wait(20), 5)
+        self.assertNotEqual(self.log()["cutoff"], "fired", "the command failed, the log says that it cut")
 
     def test_01_hanging_cut_command_is_given_up_and_tried_again(self):
         radio = self.new_radio()
@@ -134,8 +139,9 @@ class StaysKeyed(Base):
         p = self.start(radio, self.iq(0.5))
         p.communicate(timeout=20)
         self.assertTrue(radio.keyed)
-        self.assertTrue(p.returncode or os.path.exists(self.cut),
-                        "exit code 0 and no cut, but the radio never took an unkeyed packet")
+        told = self.log().get("unkey_confirmed") is False
+        self.assertTrue(p.returncode or os.path.exists(self.cut) or told,
+                        "exit code 0, no cut and no warning, but the radio never took an unkeyed packet")
 
     def test_03_paused_cutoff_still_cuts_once_the_player_wants_it(self):
         radio = self.new_radio(die_at_unkey=True)   # so the unkeying cannot be confirmed
@@ -206,10 +212,18 @@ class Limits(Base):
         path = os.path.join(self.dir, "r")
         r = rb_play.Rest(path, 0.5)
         r.book(3600)
-        with mock.patch.object(rb_play.json, "dump", side_effect=OSError(errno.ENOSPC, "disk full")):
-            with self.assertRaises(OSError):
-                r.book(3600)
-        r.f.close()
+        soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (0, hard))        # every write to a file fails, as on a full disk
+        try:
+            r.book(3600)
+        except OSError:
+            pass
+        try:
+            r.f.close()
+        except OSError:
+            pass
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
         r = rb_play.Rest(path, 0.5)
         self.addCleanup(r.f.close)
         self.assertGreater(r.seconds_left(), 3500, "an hour of rest was lost")
@@ -235,6 +249,46 @@ class Signal(Base):
         self.assertIsNone(p.poll())
         self.assertIn("underrun", os.read(p.stderr.fileno(), 9999).decode() if rb_play.select.select(
             [p.stderr], [], [], 0)[0] else "", "three gaps in the signal and not a word until the end")
+
+    def test_11_slow_drift_of_the_receive_delay_does_not_overfill_the_radio(self):
+        """The shortest receive delay jumps up by 2 ms, then comes back by 0.5 ms a second, every 6 s: a computer
+        that gets busy at once and calms down slowly. No sample is lost, but each jump is counted as a loss."""
+        import test_rb_play as author
+
+        class Drift(author.VirtualRadio):
+            def receive(self, wait):
+                late = 0.0005 + max(0.0, 0.002 - 0.0005 * (self.t % 6))
+                due = 1.0 + (self.n + 1) * 126 / 48000 + late
+                if due > self.t + wait:
+                    self.t += wait
+                    return []
+                self.t = max(self.t, due)
+                self.n, self.seq = self.n + 1, self.seq + 1
+                return [b"\xef\xfe\x01\x06" + (self.seq - 1).to_bytes(4, "big") + self.body]
+        path = os.path.join(self.dir, "x.iq")
+        st.write_iq(path, np.full(48000, 0.5 + 0j))
+        os.truncate(path, 300 * 48000 * 4)
+        source = rb_play.Source(path)
+        self.addCleanup(source.f.close)
+        source.peak, source.report = 0.6, {}
+        source.set_level(None)
+        radio = Drift(0)
+        player = author.VirtualPlayer(radio)
+        player.play(source, rb_play.planned_seconds(source))
+        self.assertEqual(radio.fpga.overruns, 0, f"the radio dropped samples; the player reports {player.figures()}")
+
+
+class Options(Base):
+    def test_12_the_confirmation_covers_the_amplifier(self):
+        text = subprocess.run([sys.executable, st.PLAYER, "--help"], capture_output=True, text=True).stdout
+        part = text.split("--dummy-load-confirmed")[-1].split("--tx-freq")[0]
+        self.assertIn("amplifier", part)
+
+    def test_13_a_run_without_a_real_cutoff_says_so(self):
+        radio = self.new_radio()
+        p = self.start(radio, self.iq(0.3), cut="true")
+        _, err = p.communicate(timeout=20)
+        self.assertTrue("cut" in err or "cut_command" in self.log(), "the cutoff was switched off and nothing shows it")
 
 
 if __name__ == "__main__":
