@@ -139,8 +139,11 @@ CL016 board: it holds one unlabelled FPGA image whose size (377,034 bytes) is ne
 
 | Item | Value |
 |---|---|
-| Date | |
-| Computer and OS | |
+| Date | started 2026-12-23 |
+| Computer and OS | saga: Ubuntu 24.04.5 LTS, kernel 7.0.0-44, x86_64 (`amd64`), 89 GB free |
+| Before any change | no FTDI device on USB; port 1024 free (UDP and TCP); no SDR or WWV service running (`sdrplay` installed, inactive) |
+| Network interface names | wired is `eno1`; no `eth*` or `wlan*`. Docker's `veth*` names contain `eth`, so registration can still fire while a container runs |
+| Host program build | `39f6351` compiles on saga with nothing to install. The installer needs `/usr/sbin` on PATH, or it stops at `groupadd` |
 | Radioberry revision / FPGA | |
 | Juice revision / J1 | |
 | +5V / +3V3 | |
