@@ -157,8 +157,8 @@ receives for an hour without loss, then run the self-test while the radio progra
 
 Stop at the first step that does not pass. No amplifier until step 9.
 
-1. Stop anything else that uses the radio: `tools/ale/run_ale.sh stop`. Two clients at once can defeat the
-   unkeying.
+1. Stop anything else that uses the radio: `tools/ale/run_ale.sh stop`. What two clients
+   at once do to the unkeying is unproven.
 2. Dummy load on RF-OUT, nothing on RF-IN, no amplifier. Someone at the bench with the power switch in reach.
 3. On the Pi run `tools/rb_play_selftest.py` and the tests. Keep the JSON line.
 4. Start the driver and the radio program. Run `tools/rb_rx.py` for 60 s: no gaps, `measured_rate` near 48000.
