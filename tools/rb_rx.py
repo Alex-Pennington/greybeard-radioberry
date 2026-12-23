@@ -2,7 +2,8 @@
 """Receive-only openHPSDR protocol 1 client for the Radioberry Juice host program.
 
 Records one receiver from 127.0.0.1 to a raw file (interleaved I, Q; little-endian int32
-holding the radio's 24-bit samples) with a JSON sidecar.
+holding the radio's 24-bit samples) with a JSON sidecar. The Radioberry's spectrum is mirrored:
+use I - jQ.
 
 It cannot transmit: the MOX bit and all transmit samples are constant zero, and
 check_outgoing() inspects every packet just before it is sent.

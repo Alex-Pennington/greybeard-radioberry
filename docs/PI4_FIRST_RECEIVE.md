@@ -63,6 +63,24 @@ the Pi 5. **Nothing here has been run on real boards yet.**
 
 The excess is samples already waiting when the stream starts, so it shrinks with length.
 
+- 2026-12-23: steps 5 and 6 done. **WWV received on 10 MHz**, 10:34 to 10:48 UTC, antenna on RF-IN.
+
+### Results
+
+| Item | Value |
+|---|---|
+| Station check, 10 MHz | 1000 Hz tick once a second on the UTC second, 100 Hz time code, 600 Hz tone |
+| Other bands, 10 s each | 5 MHz: weak carrier at the right frequency, no tick found, station not confirmed. 2.5, 15 and 20 MHz: nothing |
+| Frequency error | +0.68 Hz at 10 MHz over 10 minutes: 0.07 ppm, radio slightly slow. 5 MHz carrier: +0.23 Hz, 0.05 ppm |
+| Noise with antenna | -88.3 dBFS in 48 kHz at 10 MHz, 13 dB above the open input; no clipping at 20 dB gain |
+| 10-minute run | 28,800,072 samples, no sequence gaps, measured rate 48,000.3 |
+| Lost samples | None seen. The WWV tick stayed within 0.5 ms for all 10 minutes; one lost block of 63 samples would move it 1.3 ms |
+| Recordings | On the Pi's card in `~/rec`, not in git |
+
+- **The spectrum is mirrored.** A signal above the tuned frequency appears below centre. Use I - jQ.
+  Checked by tuning 1 kHz above and 3 kHz below the station.
+- A strong 120 Hz tone sits on the 10 MHz signal. Source not found; it was not clear on 5 MHz.
+
 ### Starting a session on the Pi
 
 ```

@@ -154,11 +154,11 @@ CL016 board: it holds one unlabelled FPGA image whose size (377,034 bytes) is ne
 | Juice revision / J1 | beta 2; J1 open. **VR1 is not fitted**, nor Q1, R1, R2, R21, R22 or C5, so the 12 V jack cannot make 5 V on this board |
 | Juice mod | Solder joins R19 to DB1 pin 5 and R18 to DB1 pin 3. Each pair is already one net in the beta 2 netlist, so it looks like a pad or trace repair; short check still to do |
 | Installed on saga | `39f6351` with the registration call removed from our build; `fpga=` left blank, so it refuses to start |
-| Receive client | `tools/rb_rx.py`; 12 tests pass against a fake radio, not yet run on the real one |
-| +5V / +3V3 | |
-| Current at 12 V, joined | |
-| WWV band received / ppm | |
-| Dropouts in 10 minutes | |
+| Receive client | `tools/rb_rx.py`; 13 tests pass; used for the first receive on the Pi 4 |
+| +5V / +3V3 | not measured; powered by the Pi |
+| Current at 12 V, joined | does not apply |
+| WWV band received / ppm | 10 MHz / 0.07 ppm |
+| Dropouts in 10 minutes | none |
 | Problems | 2026-12-23: gate G1 not passed, VR1 missing. Do not apply 12 V and do not bridge J1. The board needs a regulated 5 V feed; Alex chose a Raspberry Pi 4 instead |
 
 Transmit is a separate checklist. It needs the dummy load, low-pass filters and T/R switch in hand.
