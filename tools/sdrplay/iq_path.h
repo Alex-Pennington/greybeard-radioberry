@@ -410,8 +410,6 @@ static void path_flush(Path *p)
 static void path_packet(Path *p, uint32_t first, const short *xi, const short *xq, uint32_t n, bool reset)
 {
     uint32_t jump = first - p->expected;        /* modulo 2^32: right across the wrap */
-    if (p->started && reset)
-        push_mark(p, (Mark){atomic_load(&p->head), p->next, 0, NULL});
     if (p->started && jump) {
         if (jump <= p->max_gap && !reset) {
             lose(p, jump);
@@ -420,6 +418,8 @@ static void path_packet(Path *p, uint32_t first, const short *xi, const short *x
             miss(p, -1, reset ? "stream reset" : "sample numbers jumped");
         }
     }
+    if (p->started && reset)
+        push_mark(p, (Mark){atomic_load(&p->head), p->next, 0, NULL});
     p->started = true;
     p->expected = first + n;
     for (uint32_t at = 0; at < n; at += CHUNK)

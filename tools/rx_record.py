@@ -3,6 +3,7 @@
 
   SDR-PROGRAM | rx_record.py --source stdin --rate 192000 --format cs16 --out-dir DIR
   rx_record.py --source radioberry --freq 10000000 --out-dir DIR --audio --audio-gain-db 45
+  rx_record.py --source sdrplay --freq 10000000 --out-dir DIR --audio --audio-offset-hz -10000
 
 Use, file format and limits: docs/RX_RECORD.md.
 
@@ -23,6 +24,7 @@ import queue
 import select
 import signal
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -200,6 +202,105 @@ class Radioberry:
         finally:
             for b in batches:
                 b.send()
+
+
+class Sdrplay:
+    """Starts sdrplay/sdrplay_iq, which writes samples to stdout and its losses as JSON lines to a second pipe."""
+    live = False                  # the program has its own buffer, and reports what it had to drop
+    mirrored = False
+    EVENTS_KEPT = 100
+
+    def __init__(self, program, rate, fmt, options):
+        self.rate, self.format = rate, fmt
+        self.command = [program, "--rate", str(rate), "--format", fmt, *options]
+        # The receive frequency is not here: the run report goes to the log.
+        self.info = {"type": "sdrplay", "receiver": None, "overloads": 0, "resets": 0, "events": []}
+
+    def run(self, emit, stop):
+        events, theirs = os.pipe()
+        try:
+            # Its own session: Ctrl-C must reach it through this program only.
+            p = subprocess.Popen([*self.command, "--events-fd", str(theirs)], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, pass_fds=(theirs,), start_new_session=True)
+        except BaseException:
+            os.close(events)
+            raise
+        finally:
+            os.close(theirs)
+        os.set_blocking(events, False)
+        try:
+            self.read(p, events, emit, stop)
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+            p.stdout.close()
+            os.close(events)
+
+    def read(self, p, events, emit, stop):
+        dtype = np.dtype(FORMATS[self.format][0])
+        frame = 2 * dtype.itemsize
+        block = self.rate // BLOCKS_PER_SECOND
+        held, text = bytearray(), b""
+        gaps, end = [], None               # gaps: (sample, length or None, cause), still ahead
+        position = lost = 0                # position: of held in the run, lost samples included
+        cause, told, quiet, ended = None, False, time.monotonic(), False
+
+        def send(n):
+            nonlocal position, lost, cause
+            emit(np.frombuffer(bytes(held[:n * frame]), dtype).reshape(-1, 2), lost, cause)
+            del held[:n * frame]
+            position, lost, cause = position + n, 0, None
+
+        while not ended:
+            if stop.why and not told:
+                p.terminate()
+                told, quiet = True, time.monotonic()
+            if select.select([p.stdout, events], [], [], 0.2)[0]:
+                quiet = time.monotonic()
+            elif told and time.monotonic() - quiet > 15:
+                raise RuntimeError("sdrplay_iq did not stop; killed")
+            # Samples first: the program reports a gap before it writes the samples after it.
+            if select.select([p.stdout], [], [], 0)[0]:
+                got = os.read(p.stdout.fileno(), 1 << 16)
+                held += got
+                ended = not got
+            try:
+                while more := os.read(events, 1 << 16):
+                    text += more
+            except BlockingIOError:
+                pass
+            *lines, text = text.split(b"\n")
+            for e in map(json.loads, lines):
+                if e["event"] == "gap":
+                    gaps.append((e["sample"], e["length"], e["cause"]))
+                elif e["event"] == "start":
+                    self.info["receiver"] = {k: v for k, v in e.items() if k != "event"}
+                elif e["event"] == "end":
+                    end = e
+                else:
+                    kind = "resets" if e["event"] == "reset" else "overloads"
+                    self.info[kind] += e.get("on", True)
+                    self.info["events"] = (self.info["events"] + [e])[-self.EVENTS_KEPT:]
+            while True:
+                have = len(held) // frame
+                if gaps and gaps[0][0] <= position:
+                    _, n, why = gaps.pop(0)
+                    position += n or 0
+                    lost = None if n is None or lost is None else lost + n
+                    cause = cause or why
+                elif gaps and gaps[0][0] - position <= have:
+                    send(gaps[0][0] - position)
+                elif have >= block or (ended and (have or lost != 0)):
+                    send(min(have, block))
+                else:
+                    break
+        try:
+            code = p.wait(20)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("sdrplay_iq closed its output but did not exit; killed") from None
+        if code or not end or not end["ok"]:
+            raise RuntimeError(f"sdrplay_iq: {end['reason'] if end else 'ended without a report'} (exit code {code})")
 
 
 class Synthetic:
@@ -618,12 +719,21 @@ def record(source, directory, stop, name="rx", file_seconds=600, seconds=None, a
 
 def main():
     a = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    a.add_argument("--source", choices=["stdin", "radioberry", "synthetic"], required=True)
+    a.add_argument("--source", choices=["stdin", "radioberry", "sdrplay", "synthetic"], required=True)
     a.add_argument("--rate", type=int, default=48000, help="I/Q samples per second (default 48000)")
-    a.add_argument("--format", choices=sorted(FORMATS), help="stdin: sample format, interleaved I Q, little-endian")
-    a.add_argument("--freq", type=int, help="radioberry: receive frequency, Hz")
+    a.add_argument("--format", choices=sorted(FORMATS), help="stdin: sample format, interleaved I Q, little-endian; "
+                   "sdrplay: cs24_32 (default) or cs16")
+    a.add_argument("--freq", type=int, help="radioberry, sdrplay: receive frequency, Hz")
     a.add_argument("--gain", type=int, default=20, help="radioberry: front-end gain, -12 to 48 dB (default 20)")
     a.add_argument("--port", type=int, default=1024, help="radioberry: port of the host program on this machine")
+    a.add_argument("--serial", help="sdrplay: serial number or enough of its end; needed with several receivers")
+    a.add_argument("--tuner-offset-hz", type=int, default=10000,
+                   help="sdrplay: tune this far from --freq; give --audio-offset-hz the negative of it (default 10000)")
+    a.add_argument("--antenna", choices=["A", "B", "C", "HiZ"], help="sdrplay: RSP2 A, B, HiZ; RSPdx A, B, C")
+    a.add_argument("--lna-state", type=int, default=3, help="sdrplay: 0 is the most gain (default 3)")
+    a.add_argument("--if-gain-reduction", type=int, default=40, help="sdrplay: 20 to 59 dB (default 40)")
+    a.add_argument("--sdrplay-program", default=os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                             "sdrplay", "build", "sdrplay_iq"), help=argparse.SUPPRESS)
     a.add_argument("--tone-hz", type=int, default=1800, help="synthetic: tone above the centre (default 1800)")
     a.add_argument("--mirrored", choices=["auto", "yes", "no"], default="auto",
                    help="the source's spectrum is mirrored (auto: yes for radioberry only)")
@@ -669,6 +779,14 @@ def main():
         if args.rate not in rb_rx.RATES or not -12 <= args.gain <= 48:
             a.error(f"radioberry: --rate must be one of {sorted(rb_rx.RATES)} and --gain -12 to 48")
         source = Radioberry(args.rate, args.freq, args.gain, args.port)
+    elif args.source == "sdrplay":
+        if args.freq is None or args.rate not in (48000, 96000, 192000) or args.format not in (None, "cs24_32", "cs16"):
+            a.error("--source sdrplay needs --freq, a --rate of 48000, 96000 or 192000, and --format cs24_32 or cs16")
+        options = ["--freq", str(args.freq), "--tuner-offset-hz", str(args.tuner_offset_hz),
+                   "--lna-state", str(args.lna_state), "--if-gain-reduction", str(args.if_gain_reduction)]
+        for name, value in (("--antenna", args.antenna), ("--serial", args.serial)):
+            options += [name, value] if value else []
+        source = Sdrplay(args.sdrplay_program, args.rate, args.format or "cs24_32", options)
     else:
         source = Synthetic(args.rate, args.tone_hz)
 
