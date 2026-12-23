@@ -96,6 +96,7 @@ class Receiver:
         self.clipped = self.overloads = 0
         self.gap_at = []
         self.sum_sq = 0.0
+        self.first_sample, self.varied = None, False    # a cut or unloaded FPGA sends samples that never change
         self.first_at = self.last_at = None
 
     def send(self, packet):
@@ -155,6 +156,9 @@ class Receiver:
             iq[:, col] = v - ((v & 0x800000) << 1)
         self.clipped += int(((iq >= FULL_SCALE - 1) | (iq <= -FULL_SCALE)).any(axis=1).sum())
         self.sum_sq += float((iq.astype(float) ** 2).sum())
+        if self.first_sample is None:
+            self.first_sample = iq[0].copy()
+        self.varied = self.varied or bool((iq != self.first_sample).any())
         self.last_at = time.monotonic()
         if self.first_at is None:
             self.first_at = self.last_at

@@ -30,6 +30,8 @@ class FakeRadio(threading.Thread):
         self.sock.bind(("127.0.0.1", 0))
         self.sock.settimeout(0.001)
         self.port = self.sock.getsockname()[1]
+        if os.path.exists(f"/dev/shm/rb_cut.{self.port}"):          # a new simulated radio was never cut
+            os.unlink(f"/dev/shm/rb_cut.{self.port}")
         self.tone, self.rate, self.amp = tone_hz, rate, amplitude
         self.drop, self.key, self.overload, self.silent = set(drop), key, overload, silent
         self.received = []

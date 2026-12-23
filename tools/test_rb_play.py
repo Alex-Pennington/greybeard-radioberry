@@ -443,7 +443,7 @@ class Hour(unittest.TestCase):
             st.write_iq(path, np.full(48000, 0.5 + 0j))
             os.truncate(path, seconds * 48000 * 4)
             source = rb_play.Source(path)
-            source.peak, source.report = 0.5, {}
+            source.peak, source.report = 0.51, {}
             source.set_level(None)
             radio = VirtualRadio(ppm, lose)
             player = VirtualPlayer(radio)

@@ -22,7 +22,7 @@ import math
 import os
 import platform
 import queue
-import select
+import select  # noqa: F401  (tools/test_rb_play_review.py uses it from here)
 import shlex
 import shutil
 import signal
@@ -38,6 +38,7 @@ import numpy as np
 import rb_rx
 import rb_tx_load as tx
 from rb_rx import EP2_PERIOD, SIZE, SYNC, KeyActive, RadioError, TransmitRefused
+from rb_tx_load import utc
 
 RATE = 48000
 PACKET = 126                       # samples
@@ -81,10 +82,6 @@ class Stop:
     def check(self):
         if self.signum:
             raise Interrupted(signal.Signals(self.signum).name)
-
-
-def utc():
-    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
 
 
 def peak_memory_mb():
@@ -235,6 +232,8 @@ class Source:
         if self.now_stamp() != self.stamp:
             raise FileRefused(f"{self.name}: changed since it was checked")
         for z in self.blocks():
+            if not np.abs(z).max() <= self.peak * (1 + 1e-6):       # overwritten after the check
+                raise FileRefused(f"{self.name}: louder than when it was checked")
             yield wire(np.pad(z, (0, -len(z) % PACKET)), self.gain)
 
 
@@ -283,70 +282,9 @@ def warm_up(port, freq, stop):
     stop.check()
     if rx.samples < tx.QUIET * RATE:
         raise RadioError("the unkeyed session before key-up did not complete")
+    if not rx.varied:
+        raise RadioError("the radio's samples never change: is its FPGA loaded?")
     return radio
-
-
-class Cutoff:
-    """The process of rb_tx_load.cutoff(), started before any thread and armed by the first beat."""
-
-    def __init__(self, command, limit):
-        r, self.w = os.pipe()
-        signals = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
-        old = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
-        self.pid = os.fork()
-        if self.pid == 0:
-            try:
-                os.close(self.w)
-                os.setsid()
-                for s in signals:
-                    signal.signal(s, signal.SIG_IGN)
-                signal.pthread_sigmask(signal.SIG_SETMASK, old)
-                if os.read(r, 1) not in (b"", b"d"):
-                    tx.cutoff(r, command, limit)
-                os._exit(0)
-            finally:
-                os._exit(10)
-        signal.pthread_sigmask(signal.SIG_SETMASK, old)
-        os.close(r)
-        os.set_blocking(self.w, False)      # a stopped cutoff must not block the player while keyed
-        self.code = None
-        self.state = "not armed"
-
-    def poll(self):
-        """True while the process is there and running."""
-        if self.code is None:
-            pid, status = os.waitpid(self.pid, os.WNOHANG | os.WUNTRACED)
-            if pid and os.WIFSTOPPED(status):
-                return False
-            if pid:
-                self.code = os.waitstatus_to_exitcode(status)
-        return self.code is None
-
-    def beat(self):
-        try:
-            os.write(self.w, b"k")
-            self.state = "armed"
-        except OSError as e:
-            raise RadioError("the cutoff process is gone") from e
-
-    def finish(self, unkeyed):
-        """Release it if the radio is known to be unkeyed; otherwise the closed pipe makes it cut."""
-        if unkeyed:
-            try:
-                os.write(self.w, b"d")
-            except OSError:
-                pass
-        os.close(self.w)
-        if self.poll() is False and self.code is None:
-            os.kill(self.pid, signal.SIGCONT)
-        end = time.monotonic() + 10
-        while self.code is None and time.monotonic() < end:
-            self.poll()
-            time.sleep(0.01)
-        if self.code == 0:
-            self.state = "not needed" if self.state == "armed" else self.state
-        else:
-            self.state = "fired" if self.code == 9 else f"failed ({self.code})"
 
 
 class Player(tx.LoadTest):
@@ -368,20 +306,10 @@ class Player(tx.LoadTest):
         self.underrun_samples = 0.0
         self.dry = False
         self.lowest = float(PLAN)
-        self.key_at = self.unkey_at = self.key_utc = self.stop_utc = self.unkey_utc = None
+        self.key_at = self.key_utc = self.stop_utc = self.log = None
 
-    now = staticmethod(time.monotonic)
-
-    def receive(self, wait):
-        """Every packet that is waiting; waits for the first one."""
-        got = []
-        if select.select([self.sock], [], [], wait)[0]:
-            try:
-                while len(got) < 1000:
-                    got.append(self.sock.recv(2048))
-            except BlockingIOError:
-                pass
-        return got
+    def keep(self, p):
+        pass
 
     def take(self, wait, keyed=True):
         """Receive, and advance the radio's clock. Sequence gaps are time that has passed too."""
@@ -512,28 +440,10 @@ class Player(tx.LoadTest):
             if now - last_sent > 0.5:
                 raise RadioError("the file reader stalled for 0.5 s")
 
-    def unkey(self):
-        """Send unkeyed packets for 0.5 s: the radio program repeats its key state every 0.1 s.
-        True if the radio was still there at the end, so that they were received."""
-        start, heard = self.now(), 0
-        while (now := self.now()) - start < tx.QUIET:
-            try:
-                self.send_registers()
-                if self.unkey_at is None:
-                    self.unkey_at, self.unkey_utc = now, utc()
-                got = len(self.receive(EP2_PERIOD))
-                if now - start > tx.QUIET / 2:
-                    heard += got
-                os.write(self.beats, b"k")
-            except OSError:
-                pass
-        return heard > 0
-
     def play(self, source, planned):
         limit = planned * 1.001 + 1
-        cut = Cutoff(self.a.cut_command, limit + tx.QUIET + 1.5)
-        self.beats = cut.w
-        self.cut, unkeyed = cut, True
+        self.cut = cut = tx.Cutoff(self.a.cut_command, limit + tx.QUIET + 1.5, self.a.port, self.log)
+        unkeyed = True
         self.reader = reader = Reader(source)
         try:
             reader.start()
@@ -547,20 +457,20 @@ class Player(tx.LoadTest):
                 self.send_registers()
                 time.sleep(0.005)
             self.send(rb_rx.START)
+            self.quiet()
+            cut.beat()
+            unkeyed = False
             try:
-                self.quiet()
-                cut.beat()
-                unkeyed = False
-                try:
-                    self.keyed(reader, cut, limit)
-                finally:
-                    self.stop_utc = utc()
-                    unkeyed = self.unkey()
+                self.keyed(reader, cut, limit)
             finally:
-                self.stop()
+                self.stop_utc = utc()
+                unkeyed = self.unkey()
         finally:
             reader.quit = True
-            cut.finish(unkeyed)
+            try:
+                self.finish(unkeyed)    # before the stop packet, which would end the samples too
+            finally:
+                self.stop()
             reader.join(5)
 
     def figures(self):
@@ -570,7 +480,8 @@ class Player(tx.LoadTest):
                 "underrun_samples": round(self.underrun_samples), "late_packets": self.late,
                 "sequence_gaps": self.gaps, "missing_packets": self.missing,
                 "silent_loss_samples": round(self.silent), "lowest_buffer_ms": round(self.lowest / RATE * 1000, 1),
-                "cutoff": self.cut.state}
+                "cutoff": self.cut.state, "cut_command_succeeded": self.cut.code == tx.CUT_DONE if self.cut.used() else None,
+                "samples_after_cut": self.samples_after_cut}
 
 
 # ---- limits between transmissions ----
@@ -657,6 +568,7 @@ def transmit(a, source, rest, stop):
         record["radio"] = warm_up(a.port, a.tx_freq, stop)
         write_log(path, {**record, "cutoff": "to be armed at key-up"})
         player = Player(a, stop)
+        player.log = path + ".cutoff.log"
         rest.book(planned, planned)
         source.bytes_read, cpu, began = 0, time.process_time(), time.monotonic()
         player.play(source, planned)
@@ -672,14 +584,14 @@ def transmit(a, source, rest, stop):
         result, code = str(e), 2
     except Exception as e:          # a fault in this program; the radio is unkeyed by now
         result, code = f"program fault: {e!r}", 2
-    if player and hasattr(player, "cut"):
+    if player and player.cut:
         record.update(player.figures())
         record["samples_sent"] = min(player.file_packets * PACKET, source.samples)
         ran = time.monotonic() - began
         record["cpu_seconds_per_second"] = round((time.process_time() - cpu) / ran, 4)
         record["file_bytes_read"] = source.bytes_read
-        if record["cutoff"] not in ("not needed", "not armed"):
-            result, code = f"cutoff {record['cutoff']}: {result}", 5
+        if player.cut.used():
+            result, code = f"{player.cut_report()}. Before that: {result}", 5
         rest.book(record["keyed_seconds"] if player.unkey_at or not player.key_at else planned)
     if player:
         player.sock.close()
@@ -696,7 +608,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("files", nargs="+", help="WAV (48 kHz mono), or I/Q with a sidecar FILE.json")
     p.add_argument("--check", action="store_true", help="only read the files and print their levels; no radio")
-    p.add_argument("--dummy-load-confirmed", action="store_true", help="required: load on RF-OUT, no antenna")
+    p.add_argument("--dummy-load-confirmed", action="store_true", help="required: load on RF-OUT, no antenna, no amplifier")
     p.add_argument("--tx-freq", type=int, help="Hz")
     p.add_argument("--drive", type=int, default=0, help="0 to 255; the radio uses the top 4 bits; 0 still transmits")
     p.add_argument("--peak", type=float, help="scale each file to this largest magnitude, up to 1; default: as it is")
@@ -706,6 +618,7 @@ def main():
     p.add_argument("--state", default=os.path.expanduser("~/.rb_play_rest.json"), help="file that keeps the rest period")
     p.add_argument("--port", type=int, default=1024)
     p.add_argument("--cut-command", default=tx.CUT)
+    p.add_argument("--restarted-after-cut", action="store_true", help=tx.RESTARTED_HELP)
     a = p.parse_args()
     if a.peak is not None and not 0 < a.peak <= 1:
         p.error("--peak must be above 0 and at most 1")
@@ -725,6 +638,8 @@ def main():
     stop = Stop()
     stop.install()
     try:
+        if not a.check:
+            tx.check_not_cut(a.port, a.restarted_after_cut)
         sources = [Source(f) for f in a.files]
         for s in sources:
             if not a.check and planned_seconds(s) > a.max_key_seconds:
