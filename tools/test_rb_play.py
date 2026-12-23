@@ -422,7 +422,7 @@ class VirtualRadio:
 
 class VirtualPlayer(rb_play.Player):
     def __init__(self, radio):
-        super().__init__(types.SimpleNamespace(port=9, tx_freq=10_000_000, drive=0, cut_command="false"), rb_play.Stop())
+        super().__init__(types.SimpleNamespace(port=-os.getpid(), tx_freq=10_000_000, drive=0, cut_command="false"), rb_play.Stop())
         self.sock.close()
         self.sock = self.radio = radio
 

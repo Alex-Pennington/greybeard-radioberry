@@ -57,6 +57,14 @@ TAIL = 38                          # packets of silence after the file, 0.1 s, s
 PLAN = PRETX + FILL * PACKET       # samples the buffer should hold: 2850, 59 ms
 LATE = 480                         # a packet is late when the buffer is 10 ms below the plan
 
+# Received samples lost before the radio program numbered them show only as a longer delay of the packets, for
+# good. They go missing by the half packet. A delay that comes back within HOLD seconds is a busy computer.
+HALF = 63                          # samples, 1.3 ms
+HOLD = 5
+CLOCK_ERROR = 0.00015              # largest difference between the Pi's clock and the radio's, s per s
+
+MAX_UNDERRUNS = 3
+
 # Real audio: flat within 0.1 dB from 300 to 3300 Hz, 6 dB down at 200 and 3400 Hz.
 PASS = (200.0, 3400.0)
 TAPS = 1023
@@ -68,6 +76,10 @@ class FileRefused(Exception):
 
 
 class Interrupted(Exception):
+    pass
+
+
+class TooManyUnderruns(Exception):
     pass
 
 
@@ -302,6 +314,8 @@ class Player(tx.LoadTest):
         self.skew = 0.0                     # samples of time spent with the buffer empty
         self.base = None                    # the usual (smallest) delay of a received packet, s
         self.window_min, self.window_end = math.inf, math.inf
+        self.recent = []                    # the smallest delay in each of the last HOLD seconds
+        self.max_underruns = MAX_UNDERRUNS
         self.underruns = self.late = 0
         self.underrun_samples = 0.0
         self.dry = False
@@ -328,6 +342,7 @@ class Player(tx.LoadTest):
             if not keyed and any(p[f] & 0x85 in (1, 4, 5) for f in (11, 523)):
                 raise KeyActive("the radio reports its key or PTT input active")
             self.expected = (seq + 1) % 2**32
+            self.key_active_seen += tx.shows_key(p)
             self.packets += 1
             self.clock += (lost + 1) * PACKET
             self.last_at = self.now()
@@ -336,12 +351,15 @@ class Player(tx.LoadTest):
             raise RadioError("no samples for 0.5 s")
         self.window_min = min(self.window_min, now - self.clock / RATE)
         if now >= self.window_end:
-            # The Pi's clock drifts by at most 0.6 ms in this second. A larger step in the smallest delay
-            # is samples lost before the radio program numbered them (the notes): 63 of them are 1.3 ms.
-            step = self.window_min - self.base
-            if abs(step) > 0.0007:
-                self.silent = max(0.0, self.silent + step * RATE)
-            self.base, self.window_min, self.window_end = self.window_min, math.inf, now + 1.0
+            # The base follows the smallest delay only as fast as the two clocks can part. What is left of the
+            # difference adds up in both directions, until it is half a packet lost, or one counted wrongly.
+            self.recent = self.recent[1:] + [self.window_min]
+            step = min(self.recent) - self.base
+            lost = HALF * round(step * RATE / HALF)
+            self.silent = max(0.0, self.silent + lost)
+            step -= lost / RATE
+            self.base += lost / RATE + max(-CLOCK_ERROR, min(CLOCK_ERROR, step))
+            self.window_min, self.window_end = math.inf, now + 1.0
         return now
 
     def quiet(self):
@@ -360,6 +378,7 @@ class Player(tx.LoadTest):
         if not 0.9 * RATE < rate < 1.1 * RATE:
             raise RadioError(f"the radio sends {rate:.0f} samples per second, not {RATE}")
         self.base, self.window_min, self.window_end = self.window_min, math.inf, now + 1.0
+        self.recent = [self.base] * HOLD
 
     def send_payload(self, payload):
         k = self.tx_seq * 2 % len(self.heads)
@@ -398,6 +417,7 @@ class Player(tx.LoadTest):
 
     def keyed(self, reader, cut, limit):
         packets, clock0 = self.payloads(reader), self.clock
+        self.at_key_up = self.packets, self.key_active_seen
         self.key_at = last_sent = next_beat = self.now()
         next_poll = self.key_at + 1
         self.key_utc = utc()
@@ -423,9 +443,14 @@ class Player(tx.LoadTest):
                 self.skew -= level
                 used += level
                 if filled:
-                    self.underruns += not self.dry
                     self.underrun_samples -= level
-                    self.dry = True
+                    if not self.dry:
+                        self.dry = True
+                        self.underruns += 1
+                        tx.say(f"rb_play: underrun {self.underruns}: a gap in the signal, "
+                               f"{now - self.key_at:.1f} s after key-up")
+                        if self.underruns > self.max_underruns:
+                            raise TooManyUnderruns(f"stopped after {self.underruns} underruns")
             before = self.sent
             while self.sent * PACKET < used + (FILL * PACKET if self.sent >= LEAD else 0):
                 payload = next(packets, b"")
@@ -481,17 +506,19 @@ class Player(tx.LoadTest):
                 "sequence_gaps": self.gaps, "missing_packets": self.missing,
                 "silent_loss_samples": round(self.silent), "lowest_buffer_ms": round(self.lowest / RATE * 1000, 1),
                 "cutoff": self.cut.state, "cut_command_succeeded": self.cut.code == tx.CUT_DONE if self.cut.used() else None,
-                "samples_after_cut": self.samples_after_cut}
+                "samples_after_cut": self.samples_after_cut, "unkey_confirmed": self.unkey_confirmed,
+                "unkey_reason": self.unkey_reason, "key_reported_packets": self.key_active_seen, **self.cut.system}
 
 
 # ---- limits between transmissions ----
 
 class Rest:
-    """The rest period, kept in a file so that it also holds between runs. Its lock keeps out a second player."""
+    """The rest period, kept in a file so that it also holds between runs. The file is replaced, never emptied:
+    an empty one is an error, not a rest of 0 s. A lock file beside it keeps out a second player."""
 
     def __init__(self, path, duty):
-        self.duty = duty
-        self.f = open(path, "a+")
+        self.path, self.duty = path, duty
+        self.f = open(path + ".lock", "a")
         try:
             fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -504,25 +531,23 @@ class Rest:
         return time.clock_gettime(time.CLOCK_BOOTTIME)
 
     def seconds_left(self):
-        self.f.seek(0)
-        text = self.f.read()
-        if not text:
-            return 0.0
         try:
-            s = json.loads(text)
+            with open(self.path) as f:
+                s = json.load(f)
+        except FileNotFoundError:
+            return 0.0
+        except ValueError as e:
+            raise RadioError(f"cannot read {self.path}; delete it after a rest") from e
+        try:
             # After a restart only the time since the start is known to be rest.
             return max(0.0, (s["until"] if s["boot"] == self.boot else s["rest"]) - self.now())
-        except (ValueError, KeyError, TypeError) as e:
-            raise RadioError(f"cannot read {self.f.name}; delete it after a rest") from e
+        except (KeyError, TypeError) as e:
+            raise RadioError(f"cannot read {self.path}; delete it after a rest") from e
 
     def book(self, keyed, ahead=0.0):
         """Rest for a transmission of this length, which ends in `ahead` seconds."""
         rest = keyed * (1 / self.duty - 1)
-        self.f.seek(0)
-        self.f.truncate()
-        json.dump({"boot": self.boot, "until": self.now() + ahead + rest, "rest": rest}, self.f)
-        self.f.flush()
-        os.fsync(self.f.fileno())
+        write_json(self.path, {"boot": self.boot, "until": self.now() + ahead + rest, "rest": rest})
 
     def wait(self, stop):
         if left := self.seconds_left():
@@ -542,13 +567,19 @@ def check_cut_command(command):
             raise RadioError(f"no permission to run the cutoff command: {command}")
 
 
-def write_log(path, record):
+def write_json(path, record):
+    """Whole or not at all, also when the disk is full or the power fails."""
     with open(path + ".tmp", "w") as f:
         json.dump(record, f, indent=1)
         f.write("\n")
         f.flush()
         os.fsync(f.fileno())
     os.replace(path + ".tmp", path)
+    folder = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
 
 
 def planned_seconds(source):
@@ -566,14 +597,16 @@ def transmit(a, source, rest, stop):
     try:
         rest.wait(stop)
         record["radio"] = warm_up(a.port, a.tx_freq, stop)
-        write_log(path, {**record, "cutoff": "to be armed at key-up"})
+        write_json(path, {**record, "cutoff": "to be armed at key-up"})
         player = Player(a, stop)
-        player.log = path + ".cutoff.log"
+        player.log, player.max_underruns = path + ".cutoff.log", a.max_underruns
         rest.book(planned, planned)
         source.bytes_read, cpu, began = 0, time.process_time(), time.monotonic()
         player.play(source, planned)
         if player.underruns:
             result, code = f"{player.underruns} underrun(s)", 6
+    except TooManyUnderruns as e:
+        result, code = str(e), 6
     except Interrupted as e:
         result, code = f"interrupted by {e}", 1
     except KeyActive as e:
@@ -592,12 +625,19 @@ def transmit(a, source, rest, stop):
         record["file_bytes_read"] = source.bytes_read
         if player.cut.used():
             result, code = f"{player.cut_report()}. Before that: {result}", 5
-        rest.book(record["keyed_seconds"] if player.unkey_at or not player.key_at else planned)
+        try:
+            rest.book(record["keyed_seconds"] if player.unkey_at or not player.key_at else planned)
+        except OSError as e:        # the longer rest booked before key-up stays
+            print(f"rb_play: {e}", file=sys.stderr)
     if player:
         player.sock.close()
     record.update(result=result, exit_code=code, peak_memory_mb=peak_memory_mb(),
                   python=platform.python_version(), numpy=np.__version__)
-    write_log(path, record)
+    try:
+        write_json(path, record)
+    except OSError as e:            # must not hide the exit code of a cut
+        print(f"rb_play: no log: {e}", file=sys.stderr)
+        code = code or 2
     print(json.dumps(record), flush=True)
     if code:
         print(f"rb_play: {result}", file=sys.stderr)
@@ -613,6 +653,10 @@ def main():
     p.add_argument("--drive", type=int, default=0, help="0 to 255; the radio uses the top 4 bits; 0 still transmits")
     p.add_argument("--peak", type=float, help="scale each file to this largest magnitude, up to 1; default: as it is")
     p.add_argument("--max-key-seconds", type=float, default=60, help="refuse longer files (default 60, at most 3700)")
+    p.add_argument("--max-total-seconds", type=float,
+                   help="refuse files that need more key time than this together (default: --max-key-seconds)")
+    p.add_argument("--max-underruns", type=int, default=MAX_UNDERRUNS,
+                   help=f"stop at the next gap in the signal after this many (default {MAX_UNDERRUNS})")
     p.add_argument("--duty", type=float, default=0.5, help="largest keyed share of the time (default 0.5, at most 0.9)")
     p.add_argument("--log-dir", default=".")
     p.add_argument("--state", default=os.path.expanduser("~/.rb_play_rest.json"), help="file that keeps the rest period")
@@ -629,6 +673,12 @@ def main():
             p.error("--tx-freq is required")
         if not 0 < a.max_key_seconds <= KEY_CEILING:
             p.error(f"--max-key-seconds must be at most {KEY_CEILING:.0f}")
+        if a.max_total_seconds is None:
+            a.max_total_seconds = a.max_key_seconds
+        if not 0 < a.max_total_seconds <= KEY_CEILING:
+            p.error(f"--max-total-seconds must be at most {KEY_CEILING:.0f}")
+        if a.max_underruns < 0:
+            p.error("--max-underruns must be 0 or more")
         if not 0 < a.duty <= MAX_DUTY:
             p.error(f"--duty must be above 0 and at most {MAX_DUTY}")
         try:
@@ -639,8 +689,13 @@ def main():
     stop.install()
     try:
         if not a.check:
+            rb_rx.hold_radio(a.port)
             tx.check_not_cut(a.port, a.restarted_after_cut)
         sources = [Source(f) for f in a.files]
+        total = sum(map(planned_seconds, sources))
+        if not a.check and total > a.max_total_seconds:
+            raise FileRefused(f"needs {total:.1f} s keyed for all files; the limit is {a.max_total_seconds:.0f}: "
+                              "see --max-key-seconds and --max-total-seconds")
         for s in sources:
             if not a.check and planned_seconds(s) > a.max_key_seconds:
                 raise FileRefused(f"{s.name}: needs {planned_seconds(s):.1f} s keyed; "

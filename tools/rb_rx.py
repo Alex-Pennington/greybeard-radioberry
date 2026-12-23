@@ -52,6 +52,22 @@ class KeyActive(Exception):
     pass
 
 
+_held = {}
+
+
+def hold_radio(port):
+    """One program at a time may use the radio: every Receiver takes this lock, and holds it until its program
+    and the cutoff process end. It is a name in the kernel, so no file can be deleted to get round it."""
+    if port not in _held:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            s.bind(f"\0rb_play.{port}")
+        except OSError:
+            s.close()
+            raise RadioError("the radio is in use: another rb_play is running, or another program that uses it") from None
+        _held[port] = s
+
+
 def data_packet(seq, registers):
     """Two frames, each one (C0, 4 data bytes) and 504 zero bytes of speaker and transmit samples."""
     frames = b"".join(SYNC + bytes([c0]) + data + bytes(504) for c0, data in registers)
@@ -79,6 +95,7 @@ def check_outgoing(p):
 
 class Receiver:
     def __init__(self, port, freq, rate, gain):
+        hold_radio(port)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
         self.sock.settimeout(EP2_PERIOD / 2)
@@ -216,7 +233,11 @@ def main():
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
 
-    rx = Receiver(args.port, args.freq, args.rate, args.gain)
+    try:
+        rx = Receiver(args.port, args.freq, args.rate, args.gain)
+    except RadioError as e:
+        print(f"rb_rx: {e}", file=sys.stderr)
+        return 2
     radio, result, code = None, "ok", 0
     start = datetime.datetime.now(datetime.timezone.utc)
     try:

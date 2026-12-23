@@ -180,5 +180,160 @@ class AfterACut(Base):
         self.assertEqual(radio.heard_keyed, 0)
 
 
+class KeyRadio(review.Radio):
+    """Shows its key state in its packets. Unproven whether the real radio does."""
+
+    def packet(self, seq):
+        p = bytearray(super().packet(seq))
+        p[11] = p[523] = int(self.keyed)
+        return bytes(p)
+
+
+class UnkeyConfirmed(Base):
+    """Finding 2."""
+
+    def play(self, **kw):
+        radio = KeyRadio(**kw)
+        self.addCleanup(lambda: (setattr(radio, "quit", True), radio.join()))
+        return self.start_tool(radio, self.iq(0.5)).wait(20)
+
+    def test_confirmed_by_a_radio_that_shows_its_key(self):
+        self.assertEqual(self.play(), 0, self.errors())
+        self.assertIs(self.log()["unkey_confirmed"], True)
+
+    def test_a_radio_that_still_shows_its_key_is_cut(self):
+        self.assertEqual(self.play(deaf_after=100), 5)
+        self.assertTrue(os.path.exists(self.cut))
+        self.assertEqual((self.log()["unkey_confirmed"], self.log()["cutoff"]), (False, "fired"))
+
+    def test_not_confirmed_by_a_radio_that_does_not_show_it(self):
+        radio = self.new_radio()
+        self.assertEqual(self.start_tool(radio, self.iq(0.3)).wait(20), 0)
+        self.assertIs(self.log()["unkey_confirmed"], False)
+        self.assertIn("did not show its key while keyed", self.log()["unkey_reason"])
+        self.assertEqual(self.start_tool(radio, "--key", "0.3", tool="rb_tx_load").wait(20), 0, self.errors())
+        with open(os.path.join(self.dir, "t.iq.json")) as f:
+            self.assertIs(json.load(f)["unkey_confirmed"], False)
+
+
+class Before(Base):
+    """Findings 7, 8, 9 and 14: what is checked before key-up."""
+
+    def test_no_other_tool_while_the_player_plays(self):
+        radio = self.new_radio()
+        player = self.start_tool(radio, self.iq(4))
+        self.wait_keyed(radio)
+        other = os.path.join(self.dir, "other.iq")
+        for c in (["rb_rx.py", "--freq", "10000000"], ["rb_tx_load.py", "--dummy-load-confirmed", "--tx-freq", "10000000",
+                                                       "--rx-freq", "9999000", "--cut-command", "true"]):
+            with self.subTest(c[0]):
+                p = subprocess.run([sys.executable, os.path.join(HERE, c[0]), *c[1:], "--port", str(radio.port),
+                                    "--out", other], capture_output=True, text=True, timeout=20)
+                self.assertEqual(p.returncode, 2)
+                self.assertIn("the radio is in use", p.stderr)
+        self.assertEqual(player.wait(20), 0, self.errors())
+
+    def test_player_refused_while_another_tool_receives(self):
+        radio = self.new_radio()
+        p = subprocess.Popen([sys.executable, os.path.join(HERE, "rb_rx.py"), "--freq", "10000000", "--port", str(radio.port),
+                              "--seconds", "30", "--out", os.path.join(self.dir, "r")])
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        self.until(lambda: radio.received, 10, "rb_rx did not start")
+        self.assertEqual(self.start_tool(radio, self.iq(0.3)).wait(20), 2)
+        self.assertIn("the radio is in use", self.errors())
+
+    def test_an_empty_rest_file_is_not_a_rest(self):
+        with open(os.path.join(self.dir, "rest"), "w"):
+            pass
+        radio = self.new_radio()
+        self.assertEqual(self.start_tool(radio, self.iq(0.3)).wait(20), 2)
+        self.assertIn("cannot read", self.errors())
+        self.assertEqual(radio.heard_keyed, 0)
+
+    def test_total_key_time(self):
+        radio = self.new_radio()
+        files = [self.iq(25, name=f"{i}.iq") for i in range(3)]
+        for extra in ([], ["--max-total-seconds", "70"], ["--max-total-seconds", "3701"]):
+            with self.subTest(extra):
+                self.assertEqual(self.start_tool(radio, *files, *extra).wait(20), 2)
+                self.assertIn("max-total-seconds", self.errors())
+        self.assertEqual(radio.received, [])
+
+    def test_missing_priority_and_memory_lock_are_told_before_key_up(self):
+        radio = self.new_radio()
+        p = self.start_tool(radio, self.iq(3), patch="""
+def no(*a): raise PermissionError(1, "Operation not permitted")
+os.sched_setscheduler = no
+rb_tx_load.lock_memory = lambda: "NO: test"
+real = rb_tx_load.Cutoff.beat
+def beat(self):
+    rb_tx_load.say("first beat")
+    rb_tx_load.Cutoff.beat = real
+    real(self)
+rb_tx_load.Cutoff.beat = beat""")
+        self.assertEqual(p.wait(20), 0)
+        before = self.errors().split("first beat")[0]
+        self.assertIn("real_time_priority: NO: Operation not permitted", before)
+        self.assertIn("memory_locked: NO: test", before)
+        self.assertEqual((self.log()["real_time_priority"], self.log()["memory_locked"]),
+                         ("NO: Operation not permitted", "NO: test"))
+
+    def test_the_cutoff_has_the_higher_priority(self):
+        code = "import rb_tx_load as t; print(t.real_time(t.CUTOFF_PRIORITY), t.lock_memory())"
+        if subprocess.run([sys.executable, "-c", code], cwd=HERE, capture_output=True, text=True).stdout != "None None\n":
+            self.skipTest("this system does not allow it")
+        radio = self.new_radio()
+        p = self.start_tool(radio, self.iq(3))
+        self.wait_keyed(radio)
+        for pid, priority in ((p.pid, tx.PRIORITY), (self.cutoff_pid(p), tx.CUTOFF_PRIORITY)):
+            self.assertEqual((os.sched_getscheduler(pid), os.sched_getparam(pid).sched_priority), (os.SCHED_FIFO, priority))
+            with open(f"/proc/{pid}/status") as f:
+                self.assertNotIn("VmLck:\t       0 kB", f.read())
+        self.assertEqual(p.wait(20), 0)
+        self.assertEqual((self.log()["real_time_priority"], self.log()["memory_locked"]), ("yes", "yes"))
+
+
+class Gaps(Base):
+    """Finding 10."""
+
+    def gap(self, p):
+        p.send_signal(signal.SIGSTOP)
+        time.sleep(0.15)
+        p.send_signal(signal.SIGCONT)
+        time.sleep(0.4)
+
+    def test_stops_after_too_many_underruns(self):
+        for extra, gaps in ((["--max-underruns", "0"], 1), ([], 4)):
+            with self.subTest(gaps):
+                radio = self.new_radio()
+                p = self.start_tool(radio, self.iq(20, name=f"{gaps}.iq"), *extra)
+                self.wait_keyed(radio)
+                for _ in range(gaps):
+                    self.gap(p)
+                self.assertEqual(p.wait(5), 6)
+                self.assertIn(f"stopped after {gaps} underrun", self.log()["result"])
+                self.assertFalse(radio.keyed or os.path.exists(self.cut))
+                os.unlink(os.path.join(self.dir, "rest"))
+
+    def test_a_full_terminal_does_not_hold_up_the_packets(self):
+        radio = self.new_radio()
+        r, w = os.pipe()
+        self.addCleanup(lambda: (os.close(r), os.close(w)))
+        os.set_blocking(w, False)
+        try:
+            while True:
+                os.write(w, bytes(4096))
+        except BlockingIOError:
+            os.set_blocking(w, True)
+        args = review.st.command(radio, self.dir, "--cut-command", f"touch {self.cut}", self.iq(3))
+        p = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=w)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        self.wait_keyed(radio)
+        self.gap(p)
+        self.until(lambda: not radio.keyed, 6, "still keyed")
+        self.assertFalse(os.path.exists(self.cut))
+        self.assertEqual(radio.fpga.underruns, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
