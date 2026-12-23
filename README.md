@@ -6,7 +6,7 @@ The Radioberry streams I/Q over the openHPSDR protocol, so our software sets the
 
 Upstream: [pa3gsb/Radioberry-2.x](https://github.com/pa3gsb/Radioberry-2.x)
 
-Boards in hand? Start with the receive-only [first power checklist](docs/FIRST_POWER.md).
+Boards in hand? Start with the receive-only [first power checklist](docs/FIRST_POWER.md). The agent on saga follows the [agent plan](docs/AGENT_PLAN.md).
 
 ## Status (2026-12-15)
 
