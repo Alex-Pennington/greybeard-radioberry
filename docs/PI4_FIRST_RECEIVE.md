@@ -1,5 +1,8 @@
 # First receive on a Raspberry Pi 4
 
+> Since 2026-12-23 the Pi starts the ALE scan at boot. Before using the radio for anything else, run
+> `tools/ale/run_ale.sh stop` (see `tools/ale/README.md`). The driver is already loaded.
+
 Station: AAM402 / KY4OLB. Decided 2026-12-23. This replaces tasks 4-5 of [AGENT_PLAN.md](AGENT_PLAN.md)
 and bench stages B-D of [FIRST_POWER.md](FIRST_POWER.md). The working rules there still apply: the
 agent does the keyboard work, Alex does the physical work, nothing transmits, stop at the first
