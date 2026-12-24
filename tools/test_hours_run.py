@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for hours_run.py, with the stand-ins of test_bench_run.py: no radio, no receiver, no systemd."""
 import contextlib
+import datetime
 import hashlib
 import io
 import json
@@ -183,6 +184,17 @@ class Hours(unittest.TestCase):
                 code, out = self.go("--modes", "75S")
                 self.assertEqual((code, len(self.played())), (0, times), out)
                 self.assertIn("GAP at sample 5", out)
+
+    def test_how_near_a_gap_may_be(self):
+        began = datetime.datetime(2026, 12, 24, 12, tzinfo=datetime.timezone.utc)
+        for at, size, inside in ((3601.6, "32", False), (-0.9, "31", False), (-0.9, "38400", True), (-0.1, "32", True), (3601.1, "32", True),
+                                 (0, "32", True), (1800, "32", True), (1800, "unknown length", True), (3601.6, "unknown length", False)):
+            with self.subTest(at=at, size=size):
+                time_ = (began + datetime.timedelta(seconds=at)).isoformat(timespec="microseconds")
+                (self.d / "recorder.log").write_text(f"rx_record: GAP at sample 5, {time_}: {size}, lost\n")
+                self.assertEqual(bool(hours_run.gap_inside(self.d, dict(start=began.isoformat(), length_s=3601.0))), inside)
+        (self.d / "recorder.log").write_text("rx_record: GAP at sample 5: 32, lost\n")         # no time: it may be anywhere
+        self.assertTrue(hours_run.gap_inside(self.d, dict(start=began.isoformat(), length_s=3601.0)))
 
     def test_a_recording_that_was_not_closed_does_not_count(self):
         self.go("--modes", "75S")

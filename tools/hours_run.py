@@ -33,7 +33,9 @@ import bench_run  # noqa: E402
 import rb_play  # noqa: E402
 from bench_run import CUT, NO_CUT, QUIET_S, START_S, Fault, Interrupted, Refused, Timer, say  # noqa: E402
 
-MARGIN_S = 1.0                      # a gap this near to the signal counts as inside it
+# A gap this near to the signal counts as inside it. The start of the signal is known to about 0.1 s (when the key acts), the time
+# of a gap to about the recorder's block of 0.1 s. On a real Pi the gaps came 0.6 s after the end and 0.9 s before a start.
+MARGIN_S = 0.2
 REPEATS = 2
 CHECK_SHARE = 0.25                  # the player reads the whole file before key-up: allow this share of its length
 RECORD_BYTES = 48000 * (2 * 4 + 2)  # per second: I/Q in cs24_32, and audio

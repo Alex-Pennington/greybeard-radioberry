@@ -65,7 +65,7 @@ recorder's logs, `MODE.bin`, and `hour.json`, the line of the manifest.
 ## What does not count
 
 - **Underruns** (player's exit code 6, and its cutoff was not needed): the hour is broken.
-- **A gap in the recording inside the transmission**, or less than 1 s from it. A gap elsewhere is only told.
+- **A gap in the recording inside the transmission**, or less than 0.2 s from it. A gap elsewhere is only told.
 - A recording that the recorder did not close, for example after a power failure.
 
 The reason is in `not-counted.jsonl` in the folder, except after a power failure. The mode is then sent again, at most twice; after the third time the runner stops. At
