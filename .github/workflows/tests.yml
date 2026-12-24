@@ -1,0 +1,30 @@
+# All tests on every push, on the system of the station's Pi: Debian Bookworm with its own Python 3.11 and NumPy, on arm64 and on x86.
+# There is no radio here: everything runs against simulated ones.
+name: tests
+on: [push]
+concurrency:                    # a newer push to the same branch ends the runs of the older one
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  bookworm:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Address layout that Bookworm's thread sanitizer can use
+        run: sudo sysctl vm.mmap_rnd_bits=28
+      - name: Image with Debian's Python, NumPy and compiler
+        run: docker build -t bookworm-tests .github/ci
+      # As on the Pi: an ordinary user, real-time priority up to 20, no limit on locked memory. /work and /tmp are on ext4.
+      # seccomp=unconfined: on arm64 the thread sanitizer switches off the random address layout, which Docker forbids and the Pi does not.
+      - name: Tests
+        run: |
+          mkdir -p "$RUNNER_TEMP/tmp" && chmod 1777 "$RUNNER_TEMP/tmp"
+          docker run --rm --init --ulimit rtprio=20 --ulimit memlock=-1 --shm-size 256m --security-opt seccomp=unconfined \
+            -v "$PWD:/work:ro" -v "$RUNNER_TEMP/tmp:/tmp" -w /work bookworm-tests .github/ci/run_tests.sh

@@ -4,6 +4,7 @@ Run: python3 tools/test_sdrplay.py            the tests (needs make and a C comp
      python3 tools/test_sdrplay.py response   print the measured filter response
      python3 tools/test_sdrplay.py cost       print the processor time of the filter plans that were compared
 """
+import collections
 import functools
 import json
 import os
@@ -138,8 +139,21 @@ class Continuity(unittest.TestCase):
             self.skipTest("no thread sanitizer here")
         with unittest.mock.patch(f"{__name__}.SANITIZE", "-O1 -g -fsanitize=thread"):
             p = Program(env={"FAKE_SCRIPT": "lose@1000000:5000,overload@1100000:1,reset@2000000:0"})
-            threading.Timer(1.5, p.p.terminate).start()
-            _, events, err, code = p.end()
+            samples = threading.Thread(target=lambda: collections.deque(iter(lambda: p.p.stdout.read(65536), b""), 0))
+            samples.start()                                 # reads and forgets them, so that the program goes on
+            stuck = threading.Timer(300, p.p.kill)          # only against a program that hangs; it fails the test
+            stuck.start()
+            events = []
+            with os.fdopen(p.r) as f:
+                for line in f:                              # the sanitizer is slow on a Pi: wait for the event, not for a time
+                    events.append(json.loads(line))
+                    if events[-1]["event"] == "reset":
+                        p.p.terminate()
+            err, code = p.p.stderr.read().decode(), p.p.wait()
+            stuck.cancel()
+            samples.join()
+            p.p.stdout.close()
+            p.p.stderr.close()
         self.assertEqual(code, 0, err)
         self.assertNotIn("WARNING: ThreadSanitizer", err)
         self.assertIn("reset", [e["event"] for e in events])

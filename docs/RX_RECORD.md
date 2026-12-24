@@ -187,7 +187,7 @@ start and every second; below `--min-free-gb` the recorder completes its files a
 ## Processor time
 
 Processor seconds per second of signal, all threads, on an Intel Xeon at 2.1 GHz (a cloud machine), Python 3.11, NumPy 1.24.
-**Not a Raspberry Pi**; that figure is still to be measured. Every run report has it as `cpu_s_per_signal_s`.
+**Not a Raspberry Pi.** On the station's Pi 4 only this was measured: 0.016 with a synthetic source, and 47 MB with a full 30 s buffer. Every run report has it as `cpu_s_per_signal_s`.
 
 | I/Q rate | `stdin`, `cs16` | with `--audio` | with `--audio-stdout` too | Simulated Radioberry with `--audio` |
 |---|---|---|---|---|
@@ -199,8 +199,8 @@ The Radioberry costs more because `rb_rx.py` decodes each packet of 126 samples 
 
 ## Minimum hardware
 
-For a machine that **only records**; decoding is done later on another one. **No figure here comes from a
-Raspberry Pi.** Each is marked:
+For a machine that **only records**; decoding is done later on another one. **Only two figures here come from a
+Raspberry Pi**, and say so. Each is marked:
 
 - **M**, measured with a synthetic signal on a cloud PC: Intel Xeon at 2.1 GHz, Python 3.13, NumPy 2.5, ext4 on
   a virtual disk. Memory and processor time will differ on a Pi.
@@ -213,9 +213,9 @@ I/Q afterwards, [bit for bit the same](#decoding-on-another-machine) (M). 96 and
 
 | Item | Enough for that setting | |
 |---|---|---|
-| Processor, `stdin` | 0.005 s per second of signal on the PC; about 0.03 on a Pi 4. The SDR program comes on top | M; A |
+| Processor, `stdin` | 0.005 s per second of signal on the PC; 0.016 on the real Pi 4, with a synthetic source. The SDR program comes on top | M; M on the Pi |
 | Processor, Radioberry | 0.08 on the PC with a simulated radio; about 0.4 on a Pi 4. The radio's host program comes on top | M; A |
-| Memory | 38 MB, or 50 MB with the 30 s buffer full, plus the system. A 1 GB machine is ample | M; A |
+| Memory | 38 MB, or 50 MB with the 30 s buffer full (47 MB on the real Pi 4), plus the system. A 1 GB machine is ample | M; A |
 | Storage speed | 0.19 MB/s (`cs16`) or 0.38 MB/s (`cs24_32`), **with no pause over 30 s**. Any card marked Class 10 (10 MB/s) has the speed; its pauses are not known | M; A |
 | Storage size | 0.69 or 1.38 GB per hour. For 100 hours: 69 GB, so a 128 GB card, or 138 GB, so 256 GB | C |
 | Network | None to record. To copy files away as they are made: 1.5 or 3.1 Mbit/s, any Ethernet or Wi-Fi link | C; A |

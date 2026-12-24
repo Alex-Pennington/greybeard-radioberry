@@ -7,7 +7,9 @@
 CC ?= cc
 CFLAGS ?= -O3
 WARN = -Wall -Wextra -Wshadow -Werror=incompatible-pointer-types -Werror=int-conversion -Werror=implicit-function-declaration
-ALL = -std=gnu11 -fno-math-errno $(WARN) $(CFLAGS)
+# -ffp-contract=off: ARM can multiply and add in one step with one rounding, and the compiler's use of that changes with the options.
+# Without it every processor and every build gives the same bits.
+ALL = -std=gnu11 -fno-math-errno $(WARN) $(CFLAGS) -ffp-contract=off
 OUT ?= build
 SDRPLAY_INC ?= /usr/local/include
 SDRPLAY_LIB ?= /usr/local/lib

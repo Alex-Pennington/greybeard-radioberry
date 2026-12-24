@@ -3,6 +3,7 @@
 The two one-hour tests take most of the time. To run the classes side by side:
 for c in Hour Play Paths Cut Refuse Parts; do python3 tools/test_rb_play.py $c & done; wait
 """
+import ctypes
 import glob
 import json
 import os
@@ -454,6 +455,16 @@ class VirtualPlayer(rb_play.Player):
         super().__init__(types.SimpleNamespace(port=-os.getpid(), tx_freq=10_000_000, drive=0, cut_command="false"), rb_play.Stop())
         self.sock.close()
         self.sock = self.radio = radio
+
+    def play(self, *a):
+        """This is the test's own process: give back the priority and the locked memory that the player took, or every
+        program that a later test starts would inherit the priority."""
+        policy, priority = os.sched_getscheduler(0), os.sched_getparam(0)
+        try:
+            super().play(*a)
+        finally:
+            os.sched_setscheduler(0, policy, priority)
+            ctypes.CDLL(None).munlockall()
 
     def now(self):
         return self.radio.t * (1 + self.radio.ppm * 1e-6)

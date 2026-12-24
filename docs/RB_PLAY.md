@@ -3,7 +3,7 @@
 `rb_play.py` plays prepared test signals of up to one hour through the
 Radioberry on a Raspberry Pi 4.
 
-**Status: tested against a simulated radio only.** It has never run on a Pi or keyed a real radio. The
+**Status: tested against a simulated radio only.** It has run on a Pi 4, but it has never keyed a real radio. The
 simulated radio copies what [the notes](RB_PLAY_NOTES.md) found in the upstream source ("the notes" below:
 `docs/RB_PLAY_NOTES.md`, from reading only; nothing in them was run). The notes cover gateware 73.3; the board reports 73.4. So whatever
 rests on them is unproven on this board.
@@ -112,7 +112,7 @@ The log keeps two facts apart, because a command that succeeded does not prove t
 | In the log | Meaning |
 |---|---|
 | `cut_command_succeeded` | `true` or `false`; `null` if no cut was needed. `cutoff` is `fired` only if it is `true` |
-| `samples_after_cut` | `stopped` or `constant`: the cut worked. `STILL ARRIVING`: the radio may still be keyed. `had stopped before the cut`: this shows nothing about the cut, so the radio may still be keyed |
+| `samples_after_cut` | `stopped` or `constant`: the cut worked. `STILL ARRIVING`: the radio may still be keyed. `had stopped before the cut` or `all -1 already before the cut`: this shows nothing about the cut, so the radio may still be keyed |
 
 If the player itself was killed, nobody looks at the samples; the cutoff's log only tells about the command.
 
@@ -124,7 +124,9 @@ Pi clears it, so after that the option is not needed. A cut command run by hand 
 ### Was it really unkeyed?
 
 `unkey_confirmed` in the log is `true` only if the radio showed its key state in the packets it sent while keyed, and
-then no longer. **Nobody has seen yet whether the real radio shows it.** If it does not, the log says
+then no longer. **Nobody has seen yet whether the real radio shows it.** After a cut it seems to, falsely: a cut FPGA reads as all ones,
+the key flag too. So packets whose samples are all -1 never count as showing the key, nor as unkeyed. If they come while the player
+is keyed, or at its end, the cutoff acts: the FPGA has lost its program, and nothing shows that the radio unkeyed first. If it does not, the log says
 `false`, with the reason in `unkey_reason`, and the exit code can still be 0: then the player knows only that samples
 still arrived while it unkeyed. The terminal then says `the end of the transmission is not confirmed`: look at the second
 receiver or the meter each time. If the radio does show it, the check works without any change, and a radio that
@@ -136,7 +138,13 @@ The player asks for real-time priority 10 for itself and 20 for the cutoff, and 
 If the system does not allow it, it says so before key-up, and in the log (`real_time_priority`, `memory_locked`), and
 plays on at normal priority. To allow it, see [Prepare](#prepare), step P5.
 
-Tested only on the development computer. On a Pi it is unproven. The `sudo` and `pinctrl` programs are still read
+If whoever starts the player already has real-time priority and the cutoff cannot get its own, the player gives the inherited one up:
+it never runs above its cutoff.
+
+The cutoff starts the cut command with a real `fork()`, so that a start that hangs does not freeze the cutoff too. Python 3.11.2, the one
+on the Pi, did freeze. This was tested with a locked file on cloud computers, not with a hung SD card and not on a Pi. That the priorities and the
+locked memory help on a Pi is unproven too. With locked memory and real-time priority, 50 starts of an empty command took 3.0 ms each to its end, 3.4 ms at most, on a cloud
+arm64 computer (2.5 and 2.9 ms on x86). Before, it was about 0.8 ms. On a Pi this is not measured. `python3 tools/test_rb_tx_safety.py CutAlone` prints it. The `sudo` and `pinctrl` programs are still read
 from the SD card, so **a hung card can stop the cutoff**.
 
 ### What the cutoff cannot do
@@ -208,7 +216,20 @@ frequency. A log that says `started: no end was recorded` belongs to a player th
 ## Minimum hardware
 
 **Measured** means on the cloud computer used for development (x86-64, 2.1 GHz Xeon, 4 cores, Python 3.13)
-against the simulated radio. **No figure here was measured on a Pi.** Get those with:
+against the simulated radio.
+
+**Measured on the station's real Pi 4** (Bookworm 64-bit, Python 3.11.2, NumPy 1.24.2), still with a simulated radio or signal:
+
+| What | Figure |
+|---|---|
+| `rb_play_selftest.py`: underruns | 0 |
+| Longest pause of the player that it survived | 55 ms; 60 ms gives an underrun |
+| Processor seconds per second of signal | 0.088 |
+| Memory | 41 MB |
+| Recorder (`rx_record.py`) with a synthetic source: processor seconds per second | 0.016 |
+| Recorder, memory with a full 30 s buffer | 47 MB |
+
+To get the player's figures on another computer:
 
 ```
 tools/rb_play_selftest.py
@@ -219,7 +240,7 @@ It takes about a minute, opens no real radio and prints the figures as one JSON 
 | Need | Audio (16-bit WAV) | I/Q (`ci16_le`) | Kind |
 |---|---|---|---|
 | Processor seconds per second of signal | 0.052 | 0.049 | Measured |
-| The same on a Pi 4 | 0.2 to 0.4 of one core | 0.2 to 0.4 of one core | Assumed: 4 to 8 times slower |
+| The same on a Pi 4 | 0.088 for the self-test | 0.088 for the self-test | Measured on the Pi, see above |
 | Peak memory of the player | 43 MB | 39 MB | Measured; the same for 1 minute and 1 hour |
 | Disk rate while playing | 96 kB/s | 192 kB/s (`cf32_le` 384) | Measured; `cf32_le` calculated |
 | File size for 1 hour | 346 MB | 691 MB (`cf32_le` 1.4 GB) | Calculated |
@@ -250,7 +271,7 @@ receives for an hour without loss, then run the self-test while the radio progra
 
 For someone who knows radio and not Python. Type each command exactly as it stands, on the Pi, as the user who will run the player.
 **Do the steps in order. If what you see is not what "Look for" says, do what "If not" says and go no further.**
-None of this has been done on a real radio yet. 10 MHz stands for the test frequency; use the same one in all steps.
+Of all this, only the cut command of step 1 has been tried on the real radio, while it received. 10 MHz stands for the test frequency; use the same one in all steps.
 
 ### At the bench
 
@@ -358,15 +379,19 @@ sudo -K; time sudo -n pinctrl set 27 op dl; command -v pinctrl
 ```
 
 - Look for in B: no error, `real` below `0m1.000s`, and `/usr/bin/pinctrl`.
-- Look for in A: **either** `rb_rx: no samples for 3 s`, **or**, when the 40 s are over, `rb_rx: the samples were constant for the
-  last ... s`, with about the time since you typed the command in B.
+- Look for in A: `rb_rx: every sample is -1: the FPGA was cut or is not loaded`, at once. Also good: `rb_rx: no samples for 3 s`, or, when
+  the 40 s are over, `rb_rx: the samples were constant for the last ... s`, with about the time since you typed the command in B.
+- Seen on the real radio: the command took 0.03 s, exit code 0, and it did stop the radio. The samples became -1, all of them, and 46 ms
+  later the radio seemed to report an active key input (`C0=0x17`). Nothing was keyed: a cut FPGA reads as all ones. `rb_rx.py`
+  then ended with exit code 3 and `key or PTT input active`; it now says what it is, with exit code 2.
+- If A says `key or PTT input active`: take it as a real key input. Find what is connected to it, and do not go on before it is gone.
 - If B says `a password is required`: the cutoff cannot work. On this Pi `sudo` should ask for none. Where it does, allow this one command,
   look for `parsed OK`, and do step 1 again:
   ```
   echo "$USER ALL=(root) NOPASSWD: /usr/bin/pinctrl set 27 op dl" | sudo tee /etc/sudoers.d/radioberry
   sudo chmod 440 /etc/sudoers.d/radioberry; sudo visudo -c
   ```
-- If A says `"samples_at_end": "changing"`: **the cut command does not stop this radio. Do not key it.** Stop here.
+- If A ends after the 40 s with `"samples_at_end": "changing"`: **the cut command does not stop this radio. Do not key it.** Stop here.
 - If `real` is 1 s or more: do the restart and step 1 once more. Still so: stop here.
 
 Then do [the restart](#the-restart).
