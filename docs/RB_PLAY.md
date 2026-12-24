@@ -291,7 +291,7 @@ systemctl is-active rb-ale-scan rb-ale-engine rb-driver rb-host
 ```
 
 - Look for: the names of two files, then two lines that begin with `{"file": "tone_5s.wav"` and `{"file": "tone_50s.wav"`,
-  both with `"file_peak": 0.5`. This uses no radio.
+  both with a `"file_peak"` that begins with `0.50`. This uses no radio.
 - If not: stop here and keep the message.
 
 **P4. The programs work on this Pi, against a simulated radio.** Nothing is transmitted. In A:
