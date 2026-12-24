@@ -32,6 +32,27 @@ Radioberry TX -> 10 W amp -> relay-switched low-pass filters -> SWR coupler -> T
 | Tuner | [N7DDC ATU-100](https://github.com/Dfinitski/N7DDC-ATU-100-mini-and-extended-boards) | parts ordered | 7x7 relay L network; we drive it from an Arduino instead of the PIC, PC control over USB serial |
 | Dummy load | QRP Labs 50 ohm 20 W | $8.50 | bench |
 
+## Version 2: a 2 W radio on a separate amp base
+
+Decided by Alex on 2026-12-24. The case design is drawn; nothing here is built or measured. The two boxes come apart and join on the front with two jumpers, antenna and data.
+
+- Top box: Radioberry TX -> attenuator, about 10 dB (value set after measuring TX output) -> 2 W preamp -> filter set 1 -> T/R switch -> front antenna socket.
+- Amp base: antenna jumper -> T/R switch -> 20 dB attenuator -> 10 W amp -> filter set 2 -> T/R switch -> SWR coupler -> tuner -> antenna. On receive, the two switches route the signal around the amp.
+
+The second filter set is needed because the 10 W amp makes its own harmonics after the first set.
+
+Extra parts for the amp base, none ordered:
+
+| Part | Quantity | Price | Notes |
+|---|---|---|---|
+| [QRP Labs relay-switched LPF board](https://shop.qrp-labs.com/ULPF) | 1 | $16 | Same as filter set 1 |
+| [QRP Labs LPF kits](https://shop.qrp-labs.com/LPF) | 5 | $4.60 each | 80, 60, 40, 20, 10 m |
+| [Easy TR Switch](https://qrpkits.com/eztrswitch.html) | 2 | $20 each | The one in the first list goes in the top box |
+| Amp and filter controller | 1 | build | The code runs one set today and needs a change for two |
+| Attenuator, 20 dB, 5 W or more, 50 ohm | 1 | not priced | The amp wants 25 to 30 mW. Never connect 2 W straight to it |
+
+The filter kits are rated for 10 W, so run the amp from 12 V at 10 W or less, not at its 20 W, 13.8 V setting.
+
 ## Open items
 
 - Johan's Juice filter-switch points are coarse (the 40 m filter is chosen from 6 to 8 MHz, which cuts a channel near 7.5 MHz). Set them from the measured cutoff of each built filter.
