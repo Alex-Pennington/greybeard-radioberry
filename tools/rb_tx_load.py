@@ -178,7 +178,7 @@ def real_fork():
 class Try:
     """One run of the cut command. Even its start can hang, with the SD card, so that is done in a thread.
 
-    Python prefers vfork() for the start, and up to 3.11.3 it holds the interpreter lock until the new program is running:
+    Python prefers vfork() for the start, and 3.11.2 (Bookworm) holds the interpreter lock until the new program is running:
     a start that hangs would freeze the whole cutoff. With a preexec_fn Python has to use a real fork(), because the function
     runs in the new process. That is a public option; should it ever go away, each try fails with a message."""
 
