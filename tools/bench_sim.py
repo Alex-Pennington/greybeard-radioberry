@@ -3,6 +3,7 @@
 
     bench_sim.py run SET OUT [--snr-db 40]                    one recording of the whole set, and its schedule
     bench_sim.py sweep SET OUT --shard 0/8                    one segment per mode and signal-to-noise ratio
+    bench_sim.py hour WAV OUT.wav                             one long file, as the receiver's audio, in little memory
     bench_sim.py levels RECORDING_PREFIX SCHEDULE             the signal-to-noise ratio of each burst of any recording
 
 The samples are those that rb_play.py would put into its packets, its filter included. Then come a level change, a
@@ -31,29 +32,72 @@ DIAL = -10000                      # of the I/Q centre, as sdrplay_iq gives it
 STEP_DB, LOWEST_DB = 3, -15
 
 
-def sent(row, peak=0.1):
+def pieces(path, peak=0.1):
     """The complex signal on the air, from the player's own packets. They hold the mirrored one."""
-    source = rb_play.Source(str(row["path"]))
+    source = rb_play.Source(str(path))
     source.scan(rb_play.Stop())
     source.set_level(peak)
-    v = np.concatenate([np.frombuffer(b, ">i2").reshape(-1, 4) for b in source.payloads()])
+    for b in source.payloads():
+        v = np.frombuffer(b, ">i2").reshape(-1, 4)
+        yield np.conj(v[:, 2] + 1j * v[:, 3]) / 32767
     source.f.close()
-    return np.conj(v[:, 2] + 1j * v[:, 3]) / 32767
 
 
-def channel(z, offset_hz=OFFSET_HZ, ppm=CLOCK_PPM):
-    """Frequency offset, and a receiver whose clock is slow or fast by ppm."""
+def sent(row):
+    return np.concatenate(list(pieces(row["path"])))
+
+
+def at_times(z, t):
+    """The signal at the times t, in samples and between them. t from 1 to len(z) - 3."""
     n = -(-len(z) // 4800) * 4800 + 4800
     f = np.fft.fft(z, n)
     f = np.concatenate([f[:n // 2], np.zeros(n), f[n // 2:]]) * 2             # twice the rate, for the interpolation
     y = np.fft.ifft(f)
-    t = np.arange(int(len(z) / (1 + ppm * 1e-6)) - 4) * 2 * (1 + ppm * 1e-6) + 2
+    t = 2 * t
     k = t.astype(int)
     d = t - k
     a, b, c, e = y[k - 1], y[k], y[k + 1], y[k + 2]
-    x = (-a * d * (d - 1) * (d - 2) / 6 + b * (d + 1) * (d - 1) * (d - 2) / 2 - c * (d + 1) * d * (d - 2) / 2
-         + e * (d + 1) * d * (d - 1) / 6)
-    return x * np.exp(2j * np.pi * offset_hz * np.arange(len(x)) / FS)
+    return (-a * d * (d - 1) * (d - 2) / 6 + b * (d + 1) * (d - 1) * (d - 2) / 2 - c * (d + 1) * d * (d - 2) / 2
+            + e * (d + 1) * d * (d - 1) / 6)
+
+
+def channel(z, offset_hz=OFFSET_HZ, ppm=CLOCK_PPM):
+    """Frequency offset, and a receiver whose clock is slow or fast by ppm."""
+    n = np.arange(int(len(z) / (1 + ppm * 1e-6)) - 4)
+    return at_times(z, n * (1 + ppm * 1e-6) + 1) * np.exp(2j * np.pi * offset_hz * n / FS)
+
+
+def hour(a):
+    """As channel(), piece by piece, with 5 s of noise before and after. The noise is set by the mean power of the first 20 s."""
+    rate, pad, step = 1 + CLOCK_PPM * 1e-6, 4800, 10 * FS
+    rng, noise, done, held, first = np.random.default_rng(7), None, 0, np.zeros(pad, complex), -pad
+    source = pieces(a.source)
+    with wave.open(str(a.out), "wb") as w:
+        w.setparams((1, 2, FS, 0, "NONE", ""))
+
+        def out(x):
+            x = x + noise * rng.normal(size=len(x))
+            w.writeframes(np.rint(np.clip(x * 5, -1, 1) * 32767).astype("<i2").tobytes())       # 0.1 is the peak
+        ended = False
+        while not ended:
+            new = [held]
+            while not ended and first + sum(map(len, new)) < (done + step) * rate + pad:
+                z = next(source, None)
+                ended = z is None
+                new.append(np.zeros(pad, complex) if ended else z)
+            held = np.concatenate(new)
+            if noise is None:                    # real noise in 24 kHz, 3 kHz of it counted; the audio has half the power of z
+                x = held[pad:pad + 20 * FS]
+                noise = math.sqrt(float(np.vdot(x, x).real) / len(x) / 2 / 10 ** (a.snr_db / 10) * 8)
+                out(np.zeros(5 * FS))
+            count = int((first + len(held) - pad) / rate) - done if ended else step
+            for n in np.array_split(np.arange(done, done + count), max(1, -(-count // step))):
+                out((at_times(held, n * rate - first) * np.exp(2j * np.pi * OFFSET_HZ * n / FS)).real)
+            done += count
+            drop = int(done * rate) - pad - first
+            held, first = held[drop:].copy(), first + drop
+        out(np.zeros(5 * FS))
+    return 0
 
 
 def power(z, row):
@@ -163,7 +207,7 @@ def levels(prefix, schedule):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["run", "sweep", "levels"])
+    p.add_argument("what", choices=["run", "sweep", "hour", "levels"])
     p.add_argument("source", type=Path)
     p.add_argument("out", type=Path)
     p.add_argument("--snr-db", type=float, default=40)
@@ -175,6 +219,8 @@ def main():
         for s, level, snr in levels(a.source, a.out):
             print(f"{s['receiver']:6} {s['mode'] or '-':7} {level:7.1f} dBFS   signal-to-noise {snr:5.1f} dB in 3 kHz")
         return 0
+    if a.what == "hour":
+        return hour(a)
     rows = bench_run.read_set(a.source.resolve(), only=a.modes.split(",") if a.modes else None)
     return (run if a.what == "run" else sweep)(a, rows)
 

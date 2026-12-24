@@ -689,13 +689,14 @@ def record(source, directory, stop, name="rx", file_seconds=600, seconds=None, a
             if lost != 0:
                 gap_count += 1
                 lost_known += lost or 0
-                log(f"GAP at sample {iq.position}: {'unknown length' if lost is None else lost}, {cause}")
                 iq.gaps.append((iq.position, lost, fill, cause))
                 if wav:
                     a = iq.position // usb.m
                     wav.gaps.append((a, lost and -(-lost // usb.m),
                                      fill and -(-(iq.position + fill) // usb.m) - a, cause))
             clock.mark(iq.position + fill + len(samples), wall, mono)
+            if lost != 0:                          # hours_run.py reads this line
+                log(f"GAP at sample {iq.position}, {clock.utc(iq.position)}: {'unknown length' if lost is None else lost}, {cause}")
             while fill:
                 n = min(fill, rate)
                 store(np.full((n, 2), 128 if fmt == "cu8" else 0, samples.dtype))

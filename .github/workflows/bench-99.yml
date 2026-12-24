@@ -1,12 +1,16 @@
 # The 99-mode bench test without a radio (docs/BENCH_99.md): makes the signal set, sends it through a calculated cable and
 # receiver, records, cuts and decodes it, and rehearses the runner. Synthetic signals only. Modem programs run here, never on Saga.
+# Started by hand with "hours", it instead makes the unbroken hour of each named mode, one artifact each (docs/HOURS_99.md).
 name: bench-99
 on:
   workflow_dispatch:
+    inputs:
+      hours: {description: "Modes to make an unbroken hour of, separated by commas, or all. Empty: the bench test", default: ""}
+      prove: {description: "Of these, the modes to decode as a whole hour", default: ""}
   push:
     paths: ["tools/**", "docs/BENCH_99.md", ".github/workflows/bench-99.yml"]
-concurrency:
-  group: bench-99-${{ github.ref }}
+concurrency:                       # a push must not end a run that makes hours
+  group: bench-99-${{ github.ref }}-${{ inputs.hours && github.run_id || 'bench' }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -40,6 +44,7 @@ jobs:
 
   set:
     needs: bundle
+    if: ${{ !inputs.hours }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -50,7 +55,8 @@ jobs:
         run: |
           python3 -m zipfile -e bundle.zip bundle && chmod -R u+x bundle/build
           docker run --rm -v "$PWD:/w" -w /w python:3.12-slim-bookworm python3 -I tools/bench_set.py bundle bench-99-signals
-          sudo chown -R "$USER" bench-99-signals
+          docker run --rm -v "$PWD:/w" -w /w python:3.12-slim-bookworm python3 -I tools/bench_set.py bundle short-hours --data-s 20 --modes 600S,C3200S,D3S
+          sudo chown -R "$USER" bench-99-signals short-hours
           sudo apt-get install -y -q python3-numpy > /dev/null
       - name: The player accepts every file, and the length of the run
         run: |
@@ -61,6 +67,8 @@ jobs:
           sha256sum bench-99-signals/manifest.json
       - uses: actions/upload-artifact@v4
         with: {name: bench-99-signals, path: bench-99-signals, retention-days: 90}
+      - uses: actions/upload-artifact@v4
+        with: {name: short-hours, path: short-hours, retention-days: 7}
 
   end-to-end:
     needs: set
@@ -90,6 +98,24 @@ jobs:
           python3 $DECODE/tools/cut.py "$(ls reh/*/rx-*-00000.wav | sed 's/-00000.wav//')" cut-reh --schedule reh/*/sent.jsonl
           python3 tools/bench_sim.py levels "$(ls reh/*/rx-*-00000.wav | sed 's/-00000.wav//')" reh/*/sent.jsonl
           docker run --rm -v "$PWD:/w" -w /w ${{ matrix.image }} python3 -I tools/bench_decode.py bundle set cut-reh/segments out-reh --need 3
+      - uses: actions/download-artifact@v4
+        with: {name: short-hours, path: short}
+      - name: Rehearse the hours runner with 20 s for the hour, stop it while it sends, go on, decode the recordings
+        run: |
+          mkdir -p store/sent store/refused
+          (while sleep 1; do for f in hours/hours-*/rx-*-run.json; do [ -e "$f" ] && touch "store/sent/$(basename "$(dirname "$f")")"; done; done) &
+          run="python3 tools/hours_run.py short --rehearse --dummy-load-confirmed --tx-freq 10000000 --out-dir hours --transfer-state store --transfer-hours 0.05"
+          python3 tools/hours_run.py short --plan
+          code=0; timeout -s TERM 60 $run || code=$?
+          echo "stopped, exit code $code"; [ "$code" = 124 ]
+          ls hours; $run; python3 tools/hours_run.py short --plan --out-dir hours
+          cat hours/*/player.log; ls -R hours store
+          [ "$(cat hours/*/sent.jsonl | wc -l)" = 3 ]
+          for f in hours/*/sent.jsonl; do d=$(dirname "$f"); m=${d##*-}
+            docker run --rm -v "$PWD:/w" -w /w ${{ matrix.image }} python3 -I tools/hours_decode.py bundle "short/$m.json" "$(ls "$d"/rx-*-00000.wav)" "work-$m"
+            python3 tools/bench_sim.py hour "short/$m.wav" "cable-$m.wav"
+            docker run --rm -v "$PWD:/w" -w /w ${{ matrix.image }} python3 -I tools/hours_decode.py bundle "short/$m.json" "cable-$m.wav" "work-cable-$m"
+          done
       - name: All modes at 40 dB, level falling by 6 dB, 20 Hz and 50 ppm off, schedule wrong by 1.5 s
         run: |
           python3 tools/bench_sim.py run set sim
@@ -116,3 +142,71 @@ jobs:
           sudo apt-get install -y -q python3-numpy > /dev/null
           python3 tools/bench_sim.py sweep set seg --shard ${{ matrix.shard }}/8
           docker run --rm -v "$PWD:/w" -w /w python:3.12-slim-bookworm python3 -I tools/bench_decode.py bundle set seg out --sweep
+
+  hours-list:
+    if: ${{ inputs.hours }}
+    runs-on: ubuntu-24.04
+    outputs: {hours: "${{ steps.list.outputs.hours }}", prove: "${{ steps.list.outputs.prove }}"}
+    steps:
+      - uses: actions/checkout@v4
+        with: {repository: Alex-Pennington/greybeard-pi-cluster, ref: "${{ env.CLUSTER }}", path: cluster}
+      - id: list
+        env: {HOURS: "${{ inputs.hours }}", PROVE: "${{ inputs.prove }}", PYTHONPATH: "cluster/workloads/mars-suite/recording-decode"}
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'P'
+          import json, os
+          from modes import MODES
+          hours = MODES if os.environ["HOURS"] == "all" else os.environ["HOURS"].split(",")
+          prove = [m for m in os.environ["PROVE"].split(",") if m]
+          assert set(prove) <= set(hours) <= set(MODES)
+          print(f"hours={json.dumps(hours)}\nprove={json.dumps(prove)}")
+          P
+
+  hour:
+    needs: [bundle, hours-list]
+    strategy:
+      fail-fast: false
+      matrix: {mode: "${{ fromJSON(needs.hours-list.outputs.hours) }}"}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: bundle-x86}
+      - name: One unbroken hour of the 2047 pattern
+        run: |
+          python3 -m zipfile -e bundle.zip bundle && chmod -R u+x bundle/build
+          docker run --rm -v "$PWD:/w" -w /w python:3.12-slim-bookworm python3 -I tools/bench_set.py bundle hour --data-s 3600 --modes ${{ matrix.mode }}
+          sudo chown -R "$USER" hour
+          sudo apt-get install -y -q python3-numpy > /dev/null
+          python3 tools/hours_run.py hour --plan
+          python3 tools/rb_play.py --check --peak 0.1 hour/*.wav
+          cat hour/*.json
+      - uses: actions/upload-artifact@v4
+        with: {name: "hour-${{ matrix.mode }}", path: hour, retention-days: 90}
+
+  hour-decodes:
+    needs: [hours-list, hour]
+    if: ${{ !cancelled() && inputs.prove }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ${{ fromJSON(needs.hours-list.outputs.prove) }}
+        machine:
+          - {arch: x86, runner: ubuntu-24.04, image: "python:3.12-slim-bookworm"}
+          - {arch: arm64, runner: ubuntu-24.04-arm, image: "python:3.13-slim-trixie"}
+    runs-on: ${{ matrix.machine.runner }}
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: "bundle-${{ matrix.machine.arch }}"}
+      - uses: actions/download-artifact@v4
+        with: {name: "hour-${{ matrix.mode }}", path: hour}
+      - name: The hour through the player's filter and a cable at 40 dB, 20 Hz and 50 ppm off, into the live receiver
+        run: |
+          python3 -m zipfile -e bundle.zip bundle && chmod -R u+x bundle/build
+          sudo apt-get install -y -q python3-numpy > /dev/null
+          free -m | head -2
+          python3 tools/bench_sim.py hour hour/${{ matrix.mode }}.wav cable.wav
+          docker run --rm -v "$PWD:/w" -w /w ${{ matrix.machine.image }} python3 -I tools/hours_decode.py bundle hour/${{ matrix.mode }}.json cable.wav work

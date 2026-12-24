@@ -8,6 +8,7 @@
 | [RX_RECORD.md](RX_RECORD.md) | Continuous I/Q and audio recorder, `tools/rx_record.py`: use, file format, disk use, first steps |
 | [SDRPLAY.md](SDRPLAY.md) | SDRplay receiver as a source for the recorder: use, losses, filter, minimum hardware, first steps |
 | [BENCH_99.md](BENCH_99.md) | Bench test of 99 modem modes over a cable to an SDRplay: wiring, what to measure first, commands, what counts as a pass. Simulated only so far |
+| [HOURS_99.md](HOURS_99.md) | One unbroken hour of data in each of the 99 modes: signals, commands, how it goes on after a stop, time and space |
 | [sources.md](sources.md) | Every source used, with commit or read date and license |
 | [parts/radioberry.md](parts/radioberry.md) | Radioberry 2.x radio board |
 | [parts/radioberry-juice.md](parts/radioberry-juice.md) | Radioberry Juice USB carrier and host software |

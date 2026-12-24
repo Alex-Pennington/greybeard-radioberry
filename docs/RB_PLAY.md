@@ -34,7 +34,7 @@ What they do not show:
 
 - **The output power.** The SDRplay hears only a weak leak from the load.
 - In the test with the stopped player the tone stops with the player. Only the pin and the cutoff's log show that the cut worked.
-- A cut with a hung SD card. An external cutoff: there is none yet.
+- A cut with a hung SD card, and what the radio does when the whole Pi hangs.
 - One hour on the real radio, any other drive or peak, and any other board.
 
 ## Use
@@ -52,9 +52,8 @@ an unkeyed receive session, keys, plays, unkeys and writes a log. It stops at th
 | `--dummy-load-confirmed` | Required: a 50 ohm load is on RF-OUT, and there is no antenna and no amplifier. Options cannot be shortened |
 | `--drive` | 0 to 255, default 0. The radio uses the top 4 bits. **Drive 0 still transmits** |
 | `--peak` | Scales the file so that its largest sample magnitude is this, up to 1. Without it the file is sent as it is |
-| `--max-key-seconds` | Refuses a file that could stay keyed longer. That is its length, plus 0.1 %, plus about 3.3 s: the latest moment at which the cutoff acts. Default 60, at most 3700 |
+| `--max-key-seconds` | Refuses a file that could stay keyed longer. That is its length, plus 0.1 %, plus about 3.3 s: the latest moment at which the cutoff acts. Default and most: 3700, enough for a file of one hour |
 | `--max-total-seconds` | The same limit for all files of one command together. Default: the value of `--max-key-seconds`; at most 3700 |
-| `--external-cutoff-confirmed` | Required above 60 s of key time in all. [What it promises](#an-external-cutoff) |
 | `--restarted-after-cut` | Required once after the cutoff has fired: the driver and the radio program were restarted. It says which cut it cleared. Do not leave it in a command that you repeat |
 | `--max-underruns` | Stops at the next gap in the signal after this many. Default 3; 0 stops at the first |
 | `--duty` | Largest keyed share of the time. Default 0.5, at most 0.9. At 0.5, one hour keyed is followed by one hour of rest |
@@ -177,17 +176,16 @@ from the SD card, so **a hung card can stop the cutoff**.
 
 It runs on the same Pi. **If the Pi hangs completely, or both processes are killed or paused, the radio may stay
 keyed for good.** The notes suggest that the transmitter turns off 12 ms after its buffer runs empty; that is
-unproven, so do not rely on it. Stay at the bench while it transmits, with the power switch in reach.
+unproven, so do not rely on it.
 
-Three things outside the player help, each against more than the one before:
+Two things outside the player help, each against more than the one before:
 
 | | Helps when | Does not help when |
 |---|---|---|
 | [The systemd unit](#the-systemd-unit) | Both processes are killed, or run too long | systemd or the Pi hangs |
 | The Pi's hardware watchdog | The whole Pi hangs: it restarts it | Unproven: whether the FPGA unkeys when the Pi restarts |
-| [An external cutoff](#an-external-cutoff) | Always | Not built yet |
 
-**The external cutoff is the only full answer.** The hardware watchdog is switched on with `RuntimeWatchdogSec=15` in
+Nothing in this repository can unkey the radio while the whole Pi hangs. The hardware watchdog is switched on with `RuntimeWatchdogSec=15` in
 `/etc/systemd/system.conf`, as root, and a restart. That this works on this Pi is unproven. Test it with the radio
 unkeyed first.
 
@@ -214,23 +212,6 @@ sudo systemctl start rb_play; sudo journalctl -fu rb_play
 
 The options are deleted at the start, so each run has to be confirmed again. The FPGA is also reset after a refused file
 or a `systemctl stop`; that is on purpose, and needs a restart of the Pi each time.
-
-### An external cutoff
-
-`--external-cutoff-confirmed` allows more than 60 s of key time in one command. **With it you promise that a device
-outside the Pi, with its own timer and supply, takes the transmitter's power away when the Pi hangs, and that you
-have seen it do so.** The program cannot check it. The systemd unit and the watchdog are not such a device. The 60 s are
-for one command: they do not add up over several.
-
-An external cutoff, also needed before any amplifier run without someone at the bench, would need:
-
-- its own processor or timer circuit and its own supply, with nothing shared with the Pi;
-- a changing signal from the player, not a level, so that a stuck pin counts as a stall;
-- its own longest key time, set by hand, that software on the Pi cannot change;
-- an output that removes the amplifier's supply or bias, and is off without power or without the signal;
-- a latch: once it has cut, only a person can reset it.
-
-None has been built.
 
 ## Log
 
@@ -306,7 +287,7 @@ Steps 1 to 6 have been done once on the station's radio: [results](#results-on-t
 - A 50 ohm dummy load on RF-OUT. **No antenna, no amplifier.** Nothing on RF-IN.
 - The load and the meter must take 100 times (20 dB) the power you expect.
 - A second receiver, with an S-meter or a waterfall, that hears the load. Set it to 10 MHz upper sideband.
-- One person at the power switch from step 2 on. **It must cut the power of the Pi and the radio together.** Whenever the
+- A switch that cuts the power of the Pi and the radio together. Whenever the
   second receiver hears a carrier that should not be there: switch off. Do not type anything first.
 - Two terminals on the Pi, both logged in. They are called A and B here.
 
@@ -426,7 +407,7 @@ Then do [the restart](#the-restart).
 
 ### Step 2. First key-up: 5 seconds
 
-Hand on the power switch. In A:
+In A:
 
 ```
 ~/tools/rb_play.py --dummy-load-confirmed --tx-freq 10000000 --drive 0 --peak 0.1 --log-dir ~/radio-test ~/radio-test/tone_5s.wav; echo "exit code $?"
@@ -463,7 +444,7 @@ In A:
 
 ### Step 4. Kill the player while it is keyed
 
-This is the test of the cutoff itself. Hand on the power switch. In A:
+This is the test of the cutoff itself. In A:
 
 ```
 ~/tools/rb_play.py --dummy-load-confirmed --tx-freq 10000000 --drive 0 --peak 0.1 --log-dir ~/radio-test ~/radio-test/tone_50s.wav
@@ -519,7 +500,7 @@ sudo systemctl daemon-reload
 
 - Look for: `User=` with your user name, and `ExecStart=` with your own `tools` folder.
 
-Hand on the power switch. Start it, in A:
+Start it, in A:
 
 ```
 echo "RB_PLAY_ARGS=--dummy-load-confirmed --tx-freq 10000000 --drive 0 --peak 0.1 --log-dir $HOME/radio-test $HOME/radio-test/tone_50s.wav" | sudo tee /run/rb_play.env
@@ -552,10 +533,10 @@ Record the second receiver if you can. In A:
 
 Keep the whole folder `~/radio-test`. It holds the result of every step.
 
-### Step 7. Longer than 60 seconds: not yet
+### Step 7. Longer than a minute
 
-**Only with an [external cutoff](#an-external-cutoff) that is built and was seen to work.** Then 10 minutes, then one hour, with
-`--external-cutoff-confirmed`. Watch the temperature of the radio and the load. There is no command here on purpose.
+The same command with a longer file, up to one hour. The player reads the whole file before key-up, which takes longer the longer it is.
+Look for the same things as in step 6. An unbroken hour in each modem mode: [HOURS_99.md](HOURS_99.md).
 
 ### Step 8. An amplifier: not covered
 
