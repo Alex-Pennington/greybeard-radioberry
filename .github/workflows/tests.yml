@@ -18,6 +18,9 @@ jobs:
         run: sudo sysctl vm.mmap_rnd_bits=28
       - name: Image with Debian's Python, NumPy and compiler
         run: docker build -t bookworm-tests .github/ci
+      - name: Proof for the SDRplay filter (temporary)
+        run: |
+          docker run --rm --init -v "$PWD:/work:ro" -w /work bookworm-tests .github/ci/fma_proof.sh
       # As on the Pi: an ordinary user, real-time priority up to 20, no limit on locked memory. /work and /tmp are on ext4.
       - name: Tests
         run: |
