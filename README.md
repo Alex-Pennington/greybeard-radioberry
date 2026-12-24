@@ -44,7 +44,7 @@ Radioberry TX -> 2 W preamp -> AMP OUT socket -> resistor attenuator -> 10 W amp
 - Amp base: resistor attenuator, 10 W amp, SWR coupler, tuner and its Nano.
 - Front jumpers: three coax and one data cable. The data cable also has to carry the amp's bias control and temperature reading.
 
-Resistor attenuator, about 18 dB: 62 ohm 3 W to ground on the radio side, 200 ohm 1 W in series, 62 ohm to ground on the amp side. Film or metal oxide, not wirewound. It turns 2 W into about 32 mW; the amp wants 25 to 30 mW. It also limits the damage if a transmission comes out too strong, which was seen after a driver load ([characterization](docs/CHARACTERIZATION.md)).
+Resistor attenuator, about 18 dB: 62 ohm 3 W to ground on the radio side, 200 ohm 1 W in series, 62 ohm to ground on the amp side. Film or metal oxide, not wirewound. It turns 2 W into about 29 mW; the amp wants 25 to 30 mW. It also limits the damage if a transmission comes out too strong, which was seen after a driver load ([characterization](docs/CHARACTERIZATION.md)).
 
 The filter kits are rated for at least 10 W, so run the amp from 12 V at 10 W or less, not at its 20 W, 13.8 V setting. Do not key the amp unless AMP IN and the antenna are connected.
 
