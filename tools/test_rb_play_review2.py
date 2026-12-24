@@ -4,15 +4,14 @@ Each test states what a safe program would do, so it FAILS while the fault is th
 finding's number in the report. Everything runs against a simulated radio; no real radio is opened, and no real
 sudo or pinctrl is run. Run: python3 tools/test_rb_play_review2.py
 """
-import fcntl
 import json
 import os
 import pty
 import re
+import select
 import signal
 import subprocess
 import sys
-import termios
 import time
 import unittest
 
@@ -113,27 +112,26 @@ class WhileKeyed(Base):
         self.assertFalse(radio.keyed, "the cutoff says SWITCH OFF ITS POWER, and the player goes on playing")
 
     def test_07_a_terminal_that_is_almost_full_does_not_stop_the_cutoff(self):
-        """A dropped SSH link: nobody reads the terminal. It has room for a few more characters, not for a line."""
-        master, slave = pty.openpty()
-        self.addCleanup(os.close, master)
-        self.addCleanup(os.close, slave)
-        mode = termios.tcgetattr(slave)
-        mode[1] &= ~termios.OPOST
-        termios.tcsetattr(slave, termios.TCSANOW, mode)
-        radio = self.new_radio()
-        p = self.start_tool(radio, self.iq(10), patch=f"os.dup2(os.open({os.ttyname(slave)!r}, os.O_WRONLY | os.O_NOCTTY), 2)")
-        self.wait_keyed(radio)
-        self.kill_later(self.cutoff_pid(p))
-        flags = fcntl.fcntl(slave, fcntl.F_GETFL)
-        fcntl.fcntl(slave, fcntl.F_SETFL, flags | os.O_NONBLOCK)
-        try:
-            while True:
-                os.write(slave, b"x" * 64)
-        except BlockingIOError:
-            pass
-        os.read(master, 40)
-        p.kill()
-        self.assert_cut_within(3, "the cutoff waits for the terminal before its first try: keyed for good")
+        """A dropped SSH link: nobody reads the terminal. It says that it takes more, but not a whole line. cut() calls
+        report_cut() before its first try. How full a terminal gets varies, so this tries ten of them."""
+        line = f"rb cutoff: {tx.utc()} cutting: resetting the FPGA\n".encode()
+
+        def terminal(lines):
+            """A terminal that nobody reads, with this many lines in it, or as many as it takes."""
+            master, slave = pty.openpty()
+            self.addCleanup(os.close, master)
+            self.addCleanup(os.close, slave)
+            os.set_blocking(slave, False)
+            done = 0
+            while done < lines and select.select([], [slave], [], 0)[1] and os.write(slave, line) == len(line):
+                done += 1
+            os.set_blocking(slave, True)
+            return slave, done
+        tries = [subprocess.Popen([sys.executable, "-c", "import rb_tx_load as t; t.report_cut('cutting: resetting the FPGA')"],
+                                  cwd=HERE, stderr=terminal(terminal(10**6)[1])[0]) for _ in range(10)]
+        self.addCleanup(lambda: [(p.kill(), p.wait()) for p in tries])
+        time.sleep(4)
+        self.assertEqual([p.poll() for p in tries], [0] * 10, "None: still waiting for the terminal, so it never cuts")
 
     def test_08_a_cut_command_that_cannot_even_start_is_told(self):
         """A hung SD card: the system call that starts the program does not return."""
@@ -148,7 +146,7 @@ class SaysTooMuch(Base):
     def test_09_samples_that_had_stopped_before_the_cut_prove_nothing(self):
         radio = self.new_radio()
         p = self.keyed_player(radio)
-        radio.silent = True                     # the radio program hangs; the cut command returns 0 but does nothing
+        radio.deaf_after, radio.silent = 0, True        # the radio program hangs. The cut command returns 0, no more
         self.assertEqual(p.wait(20), 5)
         self.assertTrue(radio.keyed)
         self.assertNotEqual(self.log()["samples_after_cut"], "stopped", "they stopped before the cut; the terminal says: "
