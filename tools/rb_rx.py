@@ -8,7 +8,7 @@ use I - jQ.
 It cannot transmit: the MOX bit and all transmit samples are constant zero, and
 check_outgoing() inspects every packet just before it is sent.
 
-Exit codes: 0 done, 1 interrupted, 2 no radio or no samples, 3 key/PTT input active, 4 packet refused.
+Exit codes: 0 done, 1 interrupted, 2 no radio, no samples or constant ones, 3 key/PTT input active, 4 packet refused.
 
 Protocol: Metis "How it works" V1.33, openHPSDR USB protocol V1.60, Hermes-Lite 2 wiki "Protocol".
 """
@@ -52,6 +52,23 @@ class KeyActive(Exception):
     pass
 
 
+_held = {}
+
+
+def hold_radio(port):
+    """One program at a time may use the radio: every Receiver takes this lock, and holds it until its program
+    and the cutoff process end. It is a name in the kernel, so no file can be deleted to get round it."""
+    if port not in _held:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            s.bind(f"\0rb_play.{port}")
+        except OSError:
+            s.close()
+            raise RadioError("the radio is in use: another rb_play is running, or another program that uses it, or a cutoff is still "
+                             "trying to cut. If a cut has failed, THE RADIO MAY STILL BE KEYED: SWITCH OFF ITS POWER") from None
+        _held[port] = s
+
+
 def data_packet(seq, registers):
     """Two frames, each one (C0, 4 data bytes) and 504 zero bytes of speaker and transmit samples."""
     frames = b"".join(SYNC + bytes([c0]) + data + bytes(504) for c0, data in registers)
@@ -79,6 +96,7 @@ def check_outgoing(p):
 
 class Receiver:
     def __init__(self, port, freq, rate, gain):
+        hold_radio(port)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 << 20)
         self.sock.settimeout(EP2_PERIOD / 2)
@@ -96,6 +114,8 @@ class Receiver:
         self.clipped = self.overloads = 0
         self.gap_at = []
         self.sum_sq = 0.0
+        self.first_sample, self.varied = None, False    # a cut or unloaded FPGA sends samples that never change
+        self.last_sample, self.changed_at = None, 0     # the sample number up to which they changed
         self.first_at = self.last_at = None
 
     def send(self, packet):
@@ -155,6 +175,12 @@ class Receiver:
             iq[:, col] = v - ((v & 0x800000) << 1)
         self.clipped += int(((iq >= FULL_SCALE - 1) | (iq <= -FULL_SCALE)).any(axis=1).sum())
         self.sum_sq += float((iq.astype(float) ** 2).sum())
+        if self.first_sample is None:
+            self.first_sample = iq[0].copy()
+        self.varied = self.varied or bool((iq != self.first_sample).any())
+        if self.last_sample is None or (iq != self.last_sample).any():
+            self.changed_at = self.samples + 126
+        self.last_sample = iq[-1].copy()
         self.last_at = time.monotonic()
         if self.first_at is None:
             self.first_at = self.last_at
@@ -167,6 +193,10 @@ class Receiver:
         if self.packets < 2 or self.last_at == self.first_at:
             return None
         return round((self.samples - 126) / (self.last_at - self.first_at), 2)
+
+    def constant_seconds(self):
+        """How long the samples had not changed at the end. Noise always changes, so that means a cut or unloaded FPGA."""
+        return round((self.samples - self.changed_at) / self.rate, 1)
 
     def record(self, out, seconds):
         for _ in range(4):
@@ -212,7 +242,11 @@ def main():
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
 
-    rx = Receiver(args.port, args.freq, args.rate, args.gain)
+    try:
+        rx = Receiver(args.port, args.freq, args.rate, args.gain)
+    except RadioError as e:
+        print(f"rb_rx: {e}", file=sys.stderr)
+        return 2
     radio, result, code = None, "ok", 0
     start = datetime.datetime.now(datetime.timezone.utc)
     try:
@@ -231,6 +265,9 @@ def main():
         result, code = str(e), 3
     except TransmitRefused as e:
         result, code = f"packet refused: {e}", 4
+    still = rx.constant_seconds()
+    if still and not code:
+        result, code = f"the samples were constant for the last {still} s: is the FPGA loaded?", 2
     if radio is not None:
         mean_sq = rx.sum_sq / rx.samples if rx.samples else 0
         meta = {
@@ -240,6 +277,7 @@ def main():
             "missing_packets": rx.missing, "measured_rate": rx.measured_rate(), "gap_at": rx.gap_at[:1000], "clipped_samples": rx.clipped,
             "adc_overload_packets": rx.overloads,
             "power_dbfs": round(10 * np.log10(mean_sq / FULL_SCALE**2), 2) if mean_sq else None,
+            "samples_at_end": f"constant for the last {still} s" if still else "changing" if rx.samples else "none",
             "result": result,
         }
         with open(args.out + ".json", "w") as f:

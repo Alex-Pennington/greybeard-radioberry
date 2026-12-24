@@ -228,6 +228,36 @@ class Mirrored(Base):
                     self.assertLess(np.abs(a).max(), 5)
 
 
+class Offset(Base):
+    def test_every_iq_sidecar_says_where_the_dial_is(self):
+        x = rr.Synthetic(48000).samples(0, 4800).tobytes()
+        for source, extra, want in (("stdin", [], None), ("stdin", ["--audio-offset-hz", "0"], 0),
+                                    ("stdin", ["--audio-offset-hz", "-10000"], -10000), ("synthetic", [], 0),
+                                    ("synthetic", ["--audio-offset-hz", "5000"], 5000)):
+            for audio in ([], ["--audio"]):
+                with self.subTest(source=source, extra=extra, audio=audio):
+                    self.setUp()
+                    p = subprocess.run([sys.executable, TOOL, "--source", source, "--format", "cs16", "--seconds", "0.1",
+                                        "--out-dir", self.dir, "--min-free-gb", "0.1", *extra, *audio],
+                                       input=x, capture_output=True, timeout=20)
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                    meta = self.files("cs16")[0][0]
+                    self.assertIn("audio_offset_hz", meta)
+                    self.assertIs(type(meta["audio_offset_hz"]), type(want))
+                    self.assertEqual(meta["audio_offset_hz"], want)
+                    if audio:
+                        self.assertEqual(self.files("wav")[0][0]["offset_hz"], want or 0)
+                    self.assertEqual(b"--audio-offset-hz not given" in p.stderr, bool(audio) and want is None)
+
+    def test_the_sign(self):
+        # The dial is 10 kHz below the centre, the signal 1 kHz above the dial.
+        for mirrored in (False, True):
+            self.setUp()
+            self.record(rr.Synthetic(48000, -9000, 1, pace=False, mirrored=mirrored), audio=True, offset_hz=-10000)
+            self.assertAlmostEqual(level(self.files("wav")[1][2400:-2400].astype(float), 1000), 8192, delta=10)
+            self.assertEqual(self.files("cs16")[0][0]["audio_offset_hz"], -10000)
+
+
 class Disk(Base):
     def test_not_started_below_the_minimum(self):
         with mock.patch.object(rr, "free_bytes", return_value=1e9):
@@ -375,6 +405,46 @@ class Command(Base):
             self.assertEqual(p.returncode, 2, bad)
 
 
+class Benchmark(Base):
+    def run_benchmark(self, *extra):
+        return subprocess.run([sys.executable, TOOL, "--benchmark", "--out-dir", self.dir, "--min-free-gb", "0.1",
+                               "--source", *extra], capture_output=True, text=True, timeout=30)
+
+    def test_one_json_line_and_no_files(self):
+        p = self.run_benchmark("synthetic", "--format", "cs24_32", "--audio", "--seconds", "2", "--buffer-seconds", "1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(len(p.stdout.splitlines()), 1)
+        r = json.loads(p.stdout)
+        self.assertEqual((r["result"], r["gap_count"], r["rate"], r["format"], r["audio"]),
+                         ("done", 0, 48000, "cs24_32", True))
+        self.assertAlmostEqual(r["disk_write_mb_per_s"], 0.48, delta=0.01)      # 48000 * 8 + 48000 * 2, and sidecars
+        self.assertAlmostEqual(r["longest_stall_s"], 1, delta=0.3)
+        self.assertTrue(0 < r["cpu_s_per_signal_s"] < 1, r)
+        self.assertTrue(10 < r["peak_memory_mb"] <= r["peak_memory_full_buffer_mb"] < 500, r)
+        self.assertEqual(os.listdir(self.dir), [])
+
+    def test_opens_no_radio(self):
+        self.assertEqual(self.run_benchmark("radioberry", "--freq", "10000000").returncode, 2)
+        with mock.patch.object(rr, "Radioberry", side_effect=AssertionError), \
+                mock.patch.object(rr.rb_rx.Receiver, "send", side_effect=AssertionError):
+            r, code = rr.benchmark(self.dir, rr.Stop(), 48000, "cs16", 600, 0.5, False, 0, 0.5, lambda text: None)
+        self.assertEqual((r["result"], code), ("done", 0))
+
+    def test_a_stall_shorter_than_the_figure_loses_nothing(self):
+        r, _ = rr.benchmark(self.dir, rr.Stop(), 48000, "cs16", 600, 0.5, False, 0, 1, lambda text: None)
+        for change, lossless in ((-0.2, True), (0.3, False)):
+            real, calls = rr.Rolling.put, []
+
+            def put(rolling, data):
+                calls.append(1)
+                if len(calls) == 1:
+                    time.sleep(r["longest_stall_s"] + change)
+                real(rolling, data)
+            with mock.patch.object(rr.Rolling, "put", put):
+                report, _ = self.record(rr.BenchmarkSource(48000, "cs16", 2), buffer_seconds=1)
+            self.assertEqual(report["gap_count"] == 0, lossless, (change, report["gap_count"]))
+
+
 class FakeRadioRun(Command):
     """The real client code against test_rb_rx.FakeRadio: a simulated radio, not a Radioberry."""
 
@@ -399,6 +469,7 @@ class FakeRadioRun(Command):
         self.assertEqual((len(metas), len(x)), (4, 192000))
         self.assertEqual([(g["sample"], g["length"]) for m in metas for g in m["gaps"]], [(6300, 252), (63000, 126)])
         self.assertTrue(metas[0]["mirrored"])
+        self.assertEqual([m["audio_offset_hz"] for m in metas], [0] * 4)
         n = np.arange(192000)
         want = np.stack([np.cos(2 * np.pi * 1800 / 48000 * n), -np.sin(2 * np.pi * 1800 / 48000 * n)], axis=1) * 2**21
         want[6300:6552] = want[63000:63126] = 0

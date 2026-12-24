@@ -22,6 +22,22 @@ def keyed(p):
     return p[:4] == b"\xef\xfe\x01\x02" and bool((p[11] | p[523]) & 1)
 
 
+def end_cutoffs_later(test, folder):
+    """A cutoff never gives up, and its cut command fails once the folder is gone. Its command line does not show
+    the folder, but the environment it was started with does."""
+    os.environ["RB_TEST_FOLDER"] = folder
+
+    def end():
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open(f"/proc/{pid}/environ", "rb") as f:
+                    if f"RB_TEST_FOLDER={folder}\0".encode() in f.read():
+                        os.kill(int(pid), signal.SIGKILL)
+            except OSError:
+                pass
+    test.addCleanup(end)
+
+
 class Run(unittest.TestCase):
     def setUp(self):
         self.radio = FakeRadio()
@@ -29,6 +45,7 @@ class Run(unittest.TestCase):
         self.addCleanup(lambda: (setattr(self.radio, "quit", True), self.radio.join()))
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
+        end_cutoffs_later(self, d.name)
         self.dir = d.name
         self.cut = os.path.join(d.name, "cut")
 

@@ -3,7 +3,10 @@
 | Page | What it covers |
 |---|---|
 | [interfaces.md](interfaces.md) | Wiring between the parts: Juice to controller protocol, LPF codes, LPF header, T/R keying, bias, SWR bridge, ATU-100 relay lines |
+| [RB_PLAY.md](RB_PLAY.md) | Playing prepared files of up to one hour into a dummy load: use, limits, minimum hardware, first steps. Simulated only so far |
+| [RB_PLAY_NOTES.md](RB_PLAY_NOTES.md) | What the player rests on: notes from reading the upstream source, nothing run |
 | [RX_RECORD.md](RX_RECORD.md) | Continuous I/Q and audio recorder, `tools/rx_record.py`: use, file format, disk use, first steps |
+| [SDRPLAY.md](SDRPLAY.md) | SDRplay receiver as a source for the recorder: use, losses, filter, minimum hardware, first steps |
 | [sources.md](sources.md) | Every source used, with commit or read date and license |
 | [parts/radioberry.md](parts/radioberry.md) | Radioberry 2.x radio board |
 | [parts/radioberry-juice.md](parts/radioberry-juice.md) | Radioberry Juice USB carrier and host software |

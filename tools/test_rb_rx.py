@@ -30,10 +30,15 @@ class FakeRadio(threading.Thread):
         self.sock.bind(("127.0.0.1", 0))
         self.sock.settimeout(0.001)
         self.port = self.sock.getsockname()[1]
+        self.forget_cut()               # a new simulated radio was never cut
         self.tone, self.rate, self.amp = tone_hz, rate, amplitude
         self.drop, self.key, self.overload, self.silent = set(drop), key, overload, silent
         self.received = []
         self.quit = False
+
+    def forget_cut(self):
+        if os.path.exists(f"/dev/shm/rb_cut.{self.port}"):          # rb_tx_load.cut_mark()
+            os.unlink(f"/dev/shm/rb_cut.{self.port}")
 
     def packet(self, seq):
         n = np.arange(seq * 126, (seq + 1) * 126)
@@ -70,6 +75,7 @@ class FakeRadio(threading.Thread):
                     if seq not in self.drop:
                         self.sock.sendto(self.packet(seq), peer)
                     seq += 1
+        self.forget_cut()
         self.sock.close()
 
 
