@@ -4,7 +4,8 @@ The Radioberry sends one short burst in each of 99 modes of MIL-STD-188-110 (13 
 An SDRplay on the same Pi 4 records them through a cable and an attenuator. The recording is cut into bursts, decoded, and
 compared with the data that was sent. These are test signals, not traffic.
 
-**Status: proven in simulation only.** This bench has never been wired. What the player did on the real radio is in
+**Status: rehearsed on the station's Pi 4, with a simulated radio and receiver** ([result](#the-rehearsal-on-the-pi)). This bench has never been
+wired, and nothing has been transmitted for it. What the player did on the real radio is in
 [RB_PLAY.md](RB_PLAY.md#results-on-the-real-radio).
 
 ## Wiring
@@ -127,9 +128,19 @@ against the noise in 3 kHz, same offsets, x86, without the recorder and `cut.py`
 | 27 | D12U D12S D12M D12L |
 | 30 | C12800US |
 
+## The rehearsal on the Pi
+
+2026-12-24, the station's Pi 4, all 99 modes in real time with `--rehearse`: a simulated radio and a simulated receiver. **Nothing was transmitted.**
+
+- 99 of 99 bursts sent, exit code 0, 0 underruns, 0 gaps.
+- `cut.py` made 99 segments. **They were not decoded.**
+- One mode was also run with `--real-receiver`.
+- The player was the version before the correction of the silence at the end of a file (see [The signal set](#the-signal-set)). The corrected player then passed three modes.
+
 ## Not proven
 
 - Everything about the bench itself: output power, received level, noise, distortion of the transmitter, overload of the receiver.
-- The runner on a Pi: only on GitHub's computers. The timer's command was used on the Pi by hand, not through this runner.
+- The runner with the real radio (`--transmit`), and all 99 modes on the Pi with the corrected player.
+- The decoding of a recording made on the Pi.
 - An hour on the real radio. The longest transmission so far is 50 s.
 - Whether the SDRplay hears the radio past the attenuator. If signal leaks around it, the level does not follow the attenuator.

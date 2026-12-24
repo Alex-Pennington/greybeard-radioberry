@@ -53,8 +53,8 @@ def main():
             out.write(x[on[0]:on[-1] + 1])
             out.close()
             samples = R.convert_wav(low, wav, 48000)
-            # Whole packets of the player, with silence at the end. rb_play.py puts silence into the last 11 ms of the
-            # signal of any other file, which costs the last block of a short interleaver (docs/BENCH_99.md).
+            # Whole packets of the player, with silence at the end. An earlier rb_play.py put silence into the last 11 ms of
+            # the signal of any other file, which cost the last block of a short interleaver (docs/BENCH_99.md).
             w, out = R.Wav(wav), R.WavWriter(high, 48000)
             out.write(w.read(0, w.n))
             out.write(np.zeros(-samples % PACKET, "<i2"))

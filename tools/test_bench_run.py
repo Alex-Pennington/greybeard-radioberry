@@ -204,10 +204,10 @@ class Bench(unittest.TestCase):
         self.assertEqual(code, 0, out)
         folder = next((self.d / "out").iterdir())
         first = next(folder.glob("rx-*-00000.wav"))
-        began, x = bench_sim.recording(Path(str(first)[:-len("-00000.wav")]))
+        recording = bench_sim.Recording(Path(str(first)[:-len("-00000.wav")]))
         for s in self.sent():
-            at = round((bench_sim.seconds(s["start"]) - began) * 48000)
-            inside, before = x[at + 24000:at + 48000], x[at - 48000:at - 24000]
+            at = round((bench_sim.seconds(s["start"]) - recording.began) * 48000)
+            inside, before = recording.read(at + 24000, at + 48000), recording.read(at - 48000, at - 24000)
             self.assertGreater(float((inside ** 2).mean()), 100 * float((before ** 2).mean()))
 
 
