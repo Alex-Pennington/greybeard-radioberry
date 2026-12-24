@@ -4,7 +4,7 @@ name: bench-99
 on:
   workflow_dispatch:
   push:
-    paths: ["tools/**", ".github/workflows/bench-99.yml"]
+    paths: ["tools/**", "docs/BENCH_99.md", ".github/workflows/bench-99.yml"]
 concurrency:
   group: bench-99-${{ github.ref }}
   cancel-in-progress: true
@@ -116,56 +116,3 @@ jobs:
           sudo apt-get install -y -q python3-numpy > /dev/null
           python3 tools/bench_sim.py sweep set seg --shard ${{ matrix.shard }}/8
           docker run --rm -v "$PWD:/w" -w /w python:3.12-slim-bookworm python3 -I tools/bench_decode.py bundle set seg out --sweep
-
-  experiment:                                   # temporary: why do short interleavers of Appendix D fail at high ratios?
-    needs: set
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: {name: bundle-x86}
-      - uses: actions/download-artifact@v4
-        with: {name: bench-99-signals, path: set}
-      - run: |
-          python3 -m zipfile -e bundle.zip bundle && chmod -R u+x bundle/build
-          sudo apt-get install -y -q python3-numpy > /dev/null
-          cat > tools/exp.py <<'P'
-          import json, math, sys, wave
-          from pathlib import Path
-          import numpy as np
-          sys.path.insert(0, "tools")
-          import bench_run, bench_sim as B
-          rows = bench_run.read_set(Path("set").resolve(), only="D5U,D9U,D9S,D10S,D11M,D12M,D12S,D13U".split(","))
-          out = Path("seg"); out.mkdir()
-          def plain(row):
-              with wave.open(str(row["path"])) as w: x = np.frombuffer(w.readframes(w.getnframes()), "<i2") / 32768
-              x = np.concatenate([np.zeros(9000), x, np.zeros(9000)]); n = len(x) + len(x) % 2
-              f = np.fft.fft(x, n); f[n // 2:] = 0; return 2 * np.fft.ifft(f) * 0.1
-          same = lambda z: z
-          V = dict(base=(B.sent, B.channel), noppm=(B.sent, lambda z: B.channel(z, 20, 0)), nohz=(B.sent, lambda z: B.channel(z, 0, 50)),
-                   none=(B.sent, same), minus=(B.sent, lambda z: B.channel(z, 20, -50)), nofilter=(plain, B.channel), direct=(plain, same))
-          for row in rows:
-              for v, (make, chan) in V.items():
-                  x = chan(make(row)).real; x = np.concatenate([np.zeros(96000), x, np.zeros(96000)])
-                  p = float(x @ x) / (row["length_s"] * 48000)
-                  for snr in (21, 33, 45):
-                      y = x + math.sqrt(p / 10 ** (snr / 10) * 8) * np.random.default_rng(row["seed"]).normal(size=len(x)); y *= 0.8 / np.abs(y).max()
-                      name = f"{row['mode']}-{v}-{snr}"
-                      with wave.open(f"seg/{name}.wav", "wb") as w: w.setparams((1, 2, 48000, 0, "NONE", "")); w.writeframes(np.rint(y * 32767).astype("<i2").tobytes())
-                      Path(f"seg/{name}.json").write_text(json.dumps(dict(schema="recording-segment/1", receiver="appd", mode=row["tool_mode"], signal_s=row["length_s"], known=[dict(generator="conformance", seed=row["seed"], bytes=row["bytes"])])))
-          P
-          python3 tools/exp.py
-          docker run --rm -v "$PWD:/w" -w /w python:3.12-slim-bookworm python3 -I tools/bench_decode.py bundle set seg out > res.txt
-          cat > show.py <<'P'
-          import sys; sys.path.insert(0, "bundle")
-          import record
-          from pathlib import Path
-          for f in sorted(Path("out").glob("*.txt")):
-              x = record.read(f.read_text()); k = x["known"][0]; sent = record.known_bytes(k["seed"], k["bytes"])
-              for b in x["bursts"]:
-                  g = b["data"]; bad = [i for i in range(min(len(g), len(sent))) if g[i] != sent[i]]
-                  q = [l for l in b["rx"] if any(t in l.lower() for t in ("snr", "evm", "end", "reason", "blocks", "drift", "ppm"))]
-                  print("EXP", f.stem, "OK" if g == sent and b["eom"] == "yes" else "BAD", len(sent), len(g), "bad bytes", len(bad), bad[:2], bad[-2:], b["eom"], " ".join(q)[:260])
-          P
-          sudo chmod -R a+rwX out; python3 show.py

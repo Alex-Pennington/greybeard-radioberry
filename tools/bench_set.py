@@ -14,6 +14,7 @@ import tempfile
 from pathlib import Path
 
 FS = 9600                          # as the bundle's demo_task.py makes them
+PACKET = 126                       # samples; rb_play.PACKET
 
 
 def main():
@@ -51,7 +52,14 @@ def main():
             out = R.WavWriter(low, FS)
             out.write(x[on[0]:on[-1] + 1])
             out.close()
-            samples = R.convert_wav(low, high, 48000)
+            samples = R.convert_wav(low, wav, 48000)
+            # Whole packets of the player, with silence at the end. rb_play.py puts silence into the last 11 ms of the
+            # signal of any other file, which costs the last block of a short interleaver (docs/BENCH_99.md).
+            w, out = R.Wav(wav), R.WavWriter(high, 48000)
+            out.write(w.read(0, w.n))
+            out.write(np.zeros(-samples % PACKET, "<i2"))
+            out.close()
+            samples += -samples % PACKET
             name = f"{len(rows) + 1:02d}-{mode}.wav"
             blob = high.read_bytes()
         (a.out / name).write_bytes(blob)

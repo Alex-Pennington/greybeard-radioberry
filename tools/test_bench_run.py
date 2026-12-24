@@ -66,8 +66,8 @@ class Bench(unittest.TestCase):
         rows = []
         for mode in ("600S", "C3200S", "D3S"):
             path = self.d / "set" / f"{mode}.wav"
-            write_wav(str(path), 1.5)
-            rows.append(dict(file=path.name, mode=mode, receiver="serial", tool_mode="600S", seed=1, bytes=9, length_s=1.5,
+            write_wav(str(path), 2.625)                    # 1000 packets
+            rows.append(dict(file=path.name, mode=mode, receiver="serial", tool_mode="600S", seed=1, bytes=9, length_s=2.625,
                              sha256=hashlib.sha256(path.read_bytes()).hexdigest(), table_snr_db=5))
         (self.d / "set" / "manifest.json").write_text(json.dumps(dict(signals=rows)))
         env = dict(PATH=f"{self.d}:{os.environ['PATH']}", STUB_DIR=str(self.d), HOME=str(self.d))
@@ -175,6 +175,17 @@ class Bench(unittest.TestCase):
             f.write(b"x")
         self.assertEqual(self.run_it()[0], 2)
         self.assertEqual(self.lines("calls"), [])
+
+    def test_a_file_that_the_player_would_damage_is_refused(self):
+        self.stand_ins()
+        path, manifest = self.d / "set" / "D3S.wav", self.d / "set" / "manifest.json"
+        write_wav(str(path), 1.5)
+        m = json.loads(manifest.read_text())
+        m["signals"][2]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        manifest.write_text(json.dumps(m))
+        code, out = self.run_it()
+        self.assertEqual(code, 2)
+        self.assertIn("whole number of packets", out)
 
     def test_a_rehearsal_cannot_reach_the_radio(self):
         self.stand_ins()
