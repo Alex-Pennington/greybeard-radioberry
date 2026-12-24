@@ -8,8 +8,9 @@ import sys; sys.path.insert(0,'tools')
 import numpy as np, test_sdrplay as t
 for r,(fs,_) in t.PLANS.items(): np.tile(t.noise(fs),(2,1)).tofile(f'$d/in{r}')"
 i=0
+sed "s/ -ffp-contract=off$//" tools/sdrplay/Makefile >"$d/Makefile"      # without the flag, unless it is asked for
 for flags in "-O3" "-O1 -g -fsanitize=address,undefined" "-O3 -ffp-contract=off" "-O1 -g -fsanitize=address,undefined -ffp-contract=off"; do
-  i=$((i + 1)); make -s -C tools/sdrplay bench OUT="$d/$i" CFLAGS="$flags"
+  i=$((i + 1)); make -s -C tools/sdrplay -f "$d/Makefile" bench OUT="$d/$i" CFLAGS="$flags"
   echo "== $flags: fused instructions in the program: $(objdump -d "$d/$i/iq_bench" | grep -cE 'fmla|fmadd|fmls|fmsub|fnmadd|fnmsub' || true)"
   for r in 48000 96000 192000; do echo "$r $("$d/$i/iq_bench" filter $r "" cs24_32 <"$d/in$r" | sha256sum | cut -c1-16)"; "$d/$i/iq_bench" filter $r "" cs24_32 <"$d/in$r" >"$d/$i.$r"; done
 done
