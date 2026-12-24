@@ -192,6 +192,19 @@ Bold is used. All meet the requirements. Runs differ by 10 to 20 %, so close fig
 cheaper, but needs 9 % more samples from USB, the service and the library. `a11,4` was taken because that work, not measured here, is
 assumed to be the larger part.
 
+### The same bits everywhere
+
+On 64-bit ARM the compiler joins a multiplication and an addition into one instruction with one rounding, depending on its options. Then 1 to
+1.7 % of the 24-bit values differ by 1 from those of another build (measured on arm64). The Makefile switches that off with
+`-ffp-contract=off`: arm64 and x86 then gave the same checksum at all three rates, whatever the other options. It costs no speed. Best of
+five runs of the benchmark on a cloud arm64 computer, processor seconds per second of signal; not measured on a Pi:
+
+| Output rate | Joined (`-O3`) | Not joined (used) |
+|---|---|---|
+| 48 kHz | 0.0146 | 0.0138 |
+| 96 kHz | 0.0172 | 0.0161 |
+| 192 kHz | 0.0259 | 0.0244 |
+
 ## Processor time
 
 Processor seconds per second of signal on the same Xeon. **Not a Raspberry Pi: the Pi 4 figure is still to be measured.**

@@ -141,7 +141,9 @@ plays on at normal priority. To allow it, see [Prepare](#prepare), step P5.
 If whoever starts the player already has real-time priority and the cutoff cannot get its own, the player gives the inherited one up:
 it never runs above its cutoff.
 
-FORKTIME The `sudo` and `pinctrl` programs are still read
+The cutoff starts the cut command with a real `fork()`, so that a start that hangs with the SD card does not freeze the cutoff too. Python 3.11.2, the one
+on the Pi, did freeze. With locked memory and real-time priority, 50 starts of an empty command took 3.0 ms each to its end, 3.4 ms at most, on a cloud
+arm64 computer (2.5 and 2.9 ms on x86). Before, it was about 0.8 ms. On a Pi this is not measured. `python3 tools/test_rb_tx_safety.py CutAlone` prints it. The `sudo` and `pinctrl` programs are still read
 from the SD card, so **a hung card can stop the cutoff**.
 
 ### What the cutoff cannot do
