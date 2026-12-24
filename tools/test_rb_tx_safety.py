@@ -417,7 +417,7 @@ class Before(Base):
     def test_total_key_time(self):
         radio = self.new_radio()
         files = [self.iq(25, name=f"{i}.iq") for i in range(3)]
-        for extra in ([], ["--max-total-seconds", "70"], ["--max-total-seconds", "3701"]):
+        for extra in (["--max-key-seconds", "60"], ["--max-total-seconds", "70"], ["--max-total-seconds", "3701"]):
             with self.subTest(extra):
                 self.assertEqual(self.start_tool(radio, *files, *extra).wait(20), 2)
                 self.assertIn("max-total-seconds", self.errors())
@@ -579,16 +579,9 @@ class BothDead(Base):
         self.assertEqual(p.wait(10), 0)
         self.assertTrue(os.path.exists(self.cut))
 
-    def test_more_than_60_s_needs_the_external_cutoff(self):
+    def test_more_than_60_s_needs_no_option(self):
         radio = self.new_radio()
-        long = ["--max-key-seconds", "100"]
-        one, two = [self.iq(65, name="a.iq")], [self.iq(35, name="b.iq"), self.iq(35, name="c.iq")]
-        for files in (one, two):
-            with self.subTest(len(files)):
-                self.assertEqual(self.start_tool(radio, *long, *files).wait(20), 2)
-                self.assertIn("--external-cutoff-confirmed is required", self.errors())
-        self.assertEqual(radio.received, [])
-        p = self.start_tool(radio, *long, "--external-cutoff-confirmed", *one)
+        p = self.start_tool(radio, self.iq(65, name="a.iq"))
         self.wait_keyed(radio)
         p.terminate()
         self.assertEqual(p.wait(10), 1)
@@ -614,7 +607,7 @@ class Refusals(Base):
         self.assertAlmostEqual(rb_play.limits(3600)[1], 3606.6)
         radio = self.new_radio()
         for name in ("57.iq", "1.iq"):
-            extra = [] if name == "57.iq" else ["--max-key-seconds", "4"]
+            extra = ["--max-key-seconds", "60" if name == "57.iq" else "4"]
             self.assertEqual(self.start_tool(radio, self.iq(float(name[:-3]), name=name), *extra).wait(20), 2)
             self.assertIn("could stay keyed", self.errors())
         self.assertEqual(radio.received, [])

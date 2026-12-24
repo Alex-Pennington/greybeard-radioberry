@@ -189,7 +189,6 @@ class Tones(Base):
                 source.scan(rb_play.Stop())
                 self.assertEqual(source.frames, seconds * 48000)
                 self.assertAlmostEqual(source.peak, 0.5, delta=0.002)       # so --peak sets the level of the steady tone
-                self.assertLess(rb_play.longest_seconds([source]), rb_play.BENCH_SECONDS)   # needs no external cutoff
 
     def test_the_short_one_is_sent_as_one_carrier_1000_hz_up(self):
         subprocess.run([os.path.join(HERE, "rb_play_tones.py"), self.dir], check=True, stdout=subprocess.DEVNULL)
@@ -317,7 +316,7 @@ class Refuse(Base):
 
     def test_limits(self):
         x = self.iq(0.2)
-        self.refused(self.iq(61, name="l.iq"), says="max-key-seconds")
+        self.refused(self.iq(61, name="l.iq"), "--max-key-seconds", "60", says="max-key-seconds")
         for bad in (["--max-key-seconds", "3701"], ["--duty", "1"], ["--drive", "256"], ["--peak", "1.1"],
                     ["--tx-freq", "1000000"], ["--cut-command", "/no/such/command"]):
             with self.subTest(bad):

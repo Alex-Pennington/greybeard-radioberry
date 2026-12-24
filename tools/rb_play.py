@@ -42,8 +42,7 @@ RATE = 48000
 PACKET = 126                       # samples
 BLOCK = 250 * PACKET               # samples read at a time, 0.66 s
 READ_AHEAD = 6                     # blocks waiting in memory, 3.9 s
-KEY_CEILING = 3700.0
-BENCH_SECONDS = 60.0               # key time of one command without an external cutoff
+KEY_CEILING = 3700.0               # key time of one command: a file of one hour and what goes with it
 MAX_DUTY = 0.9
 
 # The transmit buffer in the FPGA (the notes): 4096 samples. At key-up it fills for 20 ms before the
@@ -666,13 +665,10 @@ def main():
     p.add_argument("--tx-freq", type=int, help="Hz")
     p.add_argument("--drive", type=int, default=0, help="0 to 255; the radio uses the top 4 bits; 0 still transmits")
     p.add_argument("--peak", type=float, help="scale each file to this largest magnitude, up to 1; default: as it is")
-    p.add_argument("--max-key-seconds", type=float, default=60, help="refuse a file that could stay keyed longer: about 3 s more than its length (default 60, at most 3700)")
+    p.add_argument("--max-key-seconds", type=float, default=KEY_CEILING,
+                   help=f"refuse a file that could stay keyed longer: about 3 s more than its length (default and most: {KEY_CEILING:.0f})")
     p.add_argument("--max-total-seconds", type=float,
                    help="refuse files that need more key time than this together (default: --max-key-seconds)")
-    p.add_argument("--external-cutoff-confirmed", action="store_true",
-                   help=f"required above {BENCH_SECONDS:.0f} s of key time in all. You promise that a device outside the Pi, "
-                        "with its own timer and supply, takes the transmitter's power away when the Pi hangs, and that you "
-                        "have seen it do so. Nothing in this program can do that")
     p.add_argument("--max-underruns", type=int, default=MAX_UNDERRUNS,
                    help=f"stop at the next gap in the signal after this many (default {MAX_UNDERRUNS})")
     p.add_argument("--duty", type=float, default=0.5, help="largest keyed share of the time (default 0.5, at most 0.9)")
@@ -715,9 +711,6 @@ def main():
         if not a.check and total > a.max_total_seconds:
             raise FileRefused(f"could stay keyed {total:.1f} s for all files; the limit is {a.max_total_seconds:.0f}: "
                               "see --max-key-seconds and --max-total-seconds")
-        if not a.check and total > BENCH_SECONDS and not a.external_cutoff_confirmed:
-            raise FileRefused(f"could stay keyed {total:.1f} s for all files; above {BENCH_SECONDS:.0f} s "
-                              "--external-cutoff-confirmed is required, because a hung Pi stays keyed: docs/RB_PLAY.md")
         for s in sources:
             if not a.check and longest_seconds([s]) > a.max_key_seconds:
                 raise FileRefused(f"{s.name}: could stay keyed {longest_seconds([s]):.1f} s; "

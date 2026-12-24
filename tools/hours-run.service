@@ -1,0 +1,25 @@
+# systemd unit for hours_run.py: a lost ssh connection does not end the test. Use: docs/HOURS_99.md.
+#
+# The options are in /run/hours-run.env, which is gone after a restart of the Pi. There is no [Install] section. So it never
+# starts by itself. Before use: change "radio" and /opt/greybeard-radioberry to the user and folder on this Pi.
+
+[Unit]
+Description=One hour in each modem mode into a dummy load
+AssertPathExists=/run/hours-run.env
+
+[Service]
+Type=exec
+User=radio
+EnvironmentFile=/run/hours-run.env
+ExecStart=/usr/bin/python3 /opt/greybeard-radioberry/tools/hours_run.py $HOURS_RUN_ARGS
+Restart=no
+
+# A stop is for hours_run.py alone: it ends the player, which unkeys, and then the recorder, which closes its files. With the
+# default, systemd would also kill the player's cutoff process. If hours_run.py itself is killed, the player ends the hour and
+# unkeys, and its cutoff process and the timer stay.
+KillMode=process
+TimeoutStopSec=120
+
+# What the player needs for real-time priority and locked memory.
+LimitRTPRIO=20
+LimitMEMLOCK=infinity

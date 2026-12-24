@@ -56,6 +56,22 @@ def say(text):
 
 # ---- the set ----
 
+def check_file(row, path):
+    """Compare a file with its manifest line, and add to the line where it is and how long it takes."""
+    row["path"] = path
+    with open(path, "rb") as f:
+        if hashlib.file_digest(f, "sha256").hexdigest() != row["sha256"]:
+            raise Refused(f"{row['file']} is not the file of the manifest: its SHA-256 differs")
+    source = rb_play.Source(str(path))
+    if source.frames % rb_play.PACKET:
+        raise Refused(f"{row['file']} is not a whole number of packets of {rb_play.PACKET} samples, as "
+                      "every file of the signal set is")
+    row["key_s"], row["longest_s"] = rb_play.planned_seconds(source), rb_play.longest_seconds([source])
+    source.f.close()
+    if row["longest_s"] > rb_play.KEY_CEILING:
+        raise Refused(f"{row['file']} could stay keyed {row['longest_s']:.1f} s, more than {rb_play.KEY_CEILING:.0f}")
+
+
 def read_set(folder, first=None, only=None):
     try:
         rows = json.loads((folder / "manifest.json").read_text())["signals"]
@@ -67,17 +83,7 @@ def read_set(folder, first=None, only=None):
         if not rows:
             raise Refused("no mode is left to send")
         for r in rows:
-            r["path"] = folder / r["file"]
-            if hashlib.sha256(r["path"].read_bytes()).hexdigest() != r["sha256"]:
-                raise Refused(f"{r['file']} is not the file of the manifest: its SHA-256 differs")
-            source = rb_play.Source(str(r["path"]))
-            if source.frames % rb_play.PACKET:
-                raise Refused(f"{r['file']} is not a whole number of packets of {rb_play.PACKET} samples, as "
-                              "every file of the signal set is")
-            r["key_s"], r["longest_s"] = rb_play.planned_seconds(source), rb_play.longest_seconds([source])
-            source.f.close()
-            if r["longest_s"] > rb_play.BENCH_SECONDS:
-                raise Refused(f"{r['file']} could stay keyed {r['longest_s']:.1f} s, more than {rb_play.BENCH_SECONDS:.0f}")
+            check_file(r, folder / r["file"])
     except (OSError, ValueError, KeyError, rb_play.FileRefused) as e:
         raise Refused(f"cannot use the set: {e!r}") from e
     return rows
@@ -116,6 +122,7 @@ class Timer:
         return self.call("systemctl", "is-active", self.unit + ".timer").stdout.strip() == "active"
 
     def arm(self, seconds):
+        self.end = time.monotonic() + seconds
         r = self.call("sudo", "-n", "systemd-run", f"--unit={self.unit}", f"--on-active={seconds}",
                       "--timer-property=AccuracySec=100ms", *self.command)
         if r.returncode or not self.waiting():
@@ -194,9 +201,9 @@ def simulated(noise_db=-80, loss_db=20):
 # ---- the run ----
 
 class Run:
-    def __init__(self, a, rows):
+    def __init__(self, a, rows, name="bench-{}"):
         self.a, self.rows, self.signum, self.player, self.recorder, self.air = a, rows, None, None, None, None
-        self.name = f"bench-{datetime.datetime.now(datetime.timezone.utc):%Y%m%dT%H%M%S_%f}"
+        self.name = name.format(f"{datetime.datetime.now(datetime.timezone.utc):%Y%m%dT%H%M%S_%f}")
         self.folder = a.out_dir / self.name
         self.folder.mkdir(parents=True)
         for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -268,21 +275,41 @@ class Run:
             raise Fault(str(e)) from e
         self.sleep(left)
 
+    # What hours_run.py does in another way: arm, watch, check_end, note, go_on.
+
+    def arm(self, i, row):
+        timer = Timer(f"{self.name}-{i}", NO_CUT if self.a.rehearse else CUT)
+        timer.arm(math.ceil(row["longest_s"] + START_S))
+        return timer
+
+    def watch(self, timer, row):
+        """Called all the time while the player runs. Returns the timer that is to be taken away after it."""
+        return timer
+
+    def check_end(self, code, out):
+        """The player has ended. After a Fault from here the timer stays armed."""
+        if code:
+            raise Fault(f"the player ended with exit code {code}: see player.log")
+
+    def note(self, row, start, code):
+        with open(self.folder / "sent.jsonl", "a") as f:
+            f.write(schedule_line(row, start.isoformat()))
+            f.flush()
+            os.fsync(f.fileno())
+
     def send(self, i, row):
         self.rest()
-        seconds = math.ceil(row["longest_s"] + START_S)
-        timer = Timer(f"{self.name}-{i}", NO_CUT if self.a.rehearse else CUT)
-        timer.arm(seconds)
+        timer = self.arm(i, row)
         say(f"{i}/{len(self.rows)} {row['mode']}: {row['length_s']:.1f} s")
         try:
-            end = time.monotonic() + seconds + 5
             with open(self.folder / "player.log", "a") as log:
                 self.player = p = subprocess.Popen(self.player_command(row), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                                    stderr=log, text=True, start_new_session=True)
             try:
                 while p.poll() is None:          # its one line of output fits in the pipe
                     self.look()
-                    if time.monotonic() > end:
+                    timer = self.watch(timer, row)
+                    if time.monotonic() > timer.end + 5:
                         raise Fault("the player did not end")
                     time.sleep(0.05)
             finally:
@@ -294,11 +321,10 @@ class Run:
                         p.kill()                 # then its cutoff cuts
             with p.stdout:
                 out = p.stdout.read()
-            if p.returncode:
-                raise Fault(f"the player ended with exit code {p.returncode}: see player.log")
+            self.check_end(p.returncode, out)
             timer.cancel()
         except BaseException:
-            say(f"The cut timer stays armed and resets the FPGA within {seconds} s." if not self.a.rehearse else
+            say(f"The cut timer stays armed and resets the FPGA within {timer.end - time.monotonic():.0f} s." if not self.a.rehearse else
                 "The timer stays armed. In a rehearsal it does nothing.")
             raise
         try:
@@ -306,10 +332,10 @@ class Run:
             start = datetime.datetime.fromisoformat(log["key_utc"]) + datetime.timedelta(seconds=FILE_AT_S)
         except (IndexError, ValueError, KeyError, TypeError) as e:
             raise Fault(f"the player gave no usable report: {e!r}") from e
-        with open(self.folder / "sent.jsonl", "a") as f:
-            f.write(schedule_line(row, start.isoformat()))
-            f.flush()
-            os.fsync(f.fileno())
+        self.note(row, start, p.returncode)
+
+    def go_on(self, done):
+        return f"{done} sent. To go on after the cause is found: the same command with --from {self.rows[done]['mode']}."
 
     def stop_recorder(self):
         if self.recorder and self.recorder.poll() is None:
@@ -340,16 +366,16 @@ class Run:
             code = 1 if isinstance(e, Interrupted) else 3
             say(f"STOPPED: {e or type(e).__name__}")
             if done < len(self.rows):
-                say(f"{done} sent. To go on after the cause is found: the same command with --from {self.rows[done]['mode']}. "
-                    "If the FPGA was reset, restart the Pi first.")
+                say(f"{self.go_on(done)} If the FPGA was reset, restart the Pi first.")
         finally:
             self.stop_recorder()
         say(f"{'REHEARSAL, nothing was transmitted. ' if self.a.rehearse else ''}Files: {self.folder}")
         return code
 
 
-def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
+def options(text):
+    """The options that hours_run.py has too."""
+    p = argparse.ArgumentParser(description=text, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     p.add_argument("set", type=Path, help="folder with manifest.json and the WAV files")
     how = p.add_mutually_exclusive_group(required=True)
     how.add_argument("--plan", action="store_true", help="only check the set and print the length of the run")
@@ -359,21 +385,21 @@ def main(argv=None):
                    help="passed on to the player, which demands it: the attenuator and its load are on RF-OUT, no antenna, no amplifier")
     p.add_argument("--tx-freq", type=int, help="Hz")
     p.add_argument("--out-dir", type=Path)
-    p.add_argument("--from", dest="first", metavar="MODE", help="begin at this mode")
     p.add_argument("--modes", help="only these, separated by commas")
     p.add_argument("--drive", type=int, default=0, help="default 0, which still transmits")
     p.add_argument("--peak", type=float, default=0.1, help="largest magnitude of every file (default 0.1)")
-    p.add_argument("--gap", type=float, default=10, help="least seconds between bursts (default 10; cut.py asks for 9)")
-    p.add_argument("--duty", type=float, default=0.5, help="largest keyed share of the time (default 0.5)")
+    p.add_argument("--duty", type=float, default=0.5, help="largest keyed share of the time (default %(default)s)")
     p.add_argument("--real-receiver", action="store_true", help="with --rehearse: record from the SDRplay, which then hears no signal")
     p.add_argument("--audio-gain-db", type=float, default=0)
     p.add_argument("--antenna")
     p.add_argument("--serial")
     p.add_argument("--lna-state", type=int, default=3)
     p.add_argument("--if-gain-reduction", type=int, default=40)
+    return p
+
+
+def parsed(p, argv):
     a = p.parse_args(argv)
-    if a.gap < 9:
-        p.error("--gap must be 9 or more, or cut.py cannot part the bursts")
     if not 0 < a.duty <= rb_play.MAX_DUTY:
         p.error(f"--duty must be above 0 and at most {rb_play.MAX_DUTY}")
     if a.real_receiver and not a.rehearse:
@@ -383,9 +409,21 @@ def main(argv=None):
             p.error("--dummy-load-confirmed is required")
         if a.tx_freq is None or a.out_dir is None:
             p.error("--tx-freq and --out-dir are required")
+    if a.out_dir:
         a.out_dir = a.out_dir.resolve()
+    a.set = a.set.resolve()
+    return a
+
+
+def main(argv=None):
+    p = options(__doc__)
+    p.add_argument("--from", dest="first", metavar="MODE", help="begin at this mode")
+    p.add_argument("--gap", type=float, default=10, help="least seconds between bursts (default 10; cut.py asks for 9)")
+    a = parsed(p, argv)
+    if a.gap < 9:
+        p.error("--gap must be 9 or more, or cut.py cannot part the bursts")
     try:
-        rows = read_set(a.set.resolve(), a.first, a.modes.split(",") if a.modes else None)
+        rows = read_set(a.set, a.first, a.modes.split(",") if a.modes else None)
     except Refused as e:
         print(f"REFUSED: {e}", file=sys.stderr)
         return 2

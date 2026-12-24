@@ -156,7 +156,7 @@ class StaysKeyed(Base):
 
     # test_04_both_processes_killed is gone: with both processes dead no program is left to cut, so no change to the
     # player can pass it. In its place, class BothDead in test_rb_tx_safety.py tests the systemd unit, which cuts
-    # from outside, and the refusal of more than 60 s of key time without an external cutoff.
+    # from outside.
 
 
 class TooMuchPower(Base):
