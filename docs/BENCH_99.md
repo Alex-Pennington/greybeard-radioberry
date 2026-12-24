@@ -137,10 +137,14 @@ against the noise in 3 kHz, same offsets, x86, without the recorder and `cut.py`
 - One mode was also run with `--real-receiver`.
 - The player was the version before the correction of the silence at the end of a file (see [The signal set](#the-signal-set)). The corrected player then passed three modes.
 
+A second full rehearsal the same day, with `--real-receiver` and the corrected player, **stopped at mode 49 of 99 (`D1S`)**: the player had a gap of 2,216
+samples in its signal and ended with exit code 6. 48 bursts were sent, and nothing was transmitted. The runner's memory grew in this mode, from 47 to 130 MB
+in three modes, because it kept a simulated signal that nobody read. It no longer makes that signal. That the memory caused the gap is likely, not proven.
+
 ## Not proven
 
 - Everything about the bench itself: output power, received level, noise, distortion of the transmitter, overload of the receiver.
-- The runner with the real radio (`--transmit`), and all 99 modes on the Pi with the corrected player.
+- The runner with the real radio (`--transmit`), and all 99 modes on the Pi with the corrected player. With `--real-receiver` no full rehearsal has passed yet.
 - The decoding of a recording made on the Pi.
 - An hour on the real radio. The longest transmission so far is 50 s.
 - Whether the SDRplay hears the radio past the attenuator. If signal leaks around it, the level does not follow the attenuator.

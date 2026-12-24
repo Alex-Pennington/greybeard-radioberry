@@ -131,8 +131,22 @@ class Timer:
 
 # ---- the simulated radio and receiver ----
 
+def simulated_radio(kind):
+    radio = kind()
+
+    class Look:                                  # the packets are looked at and not kept
+        def append(self, p):
+            radio.look(p)
+    radio.received = Look()
+    if radio.port == REAL_PORT:
+        raise Refused("the simulated radio got the real one's port")
+    radio.start()
+    return radio
+
+
 def simulated(noise_db=-80, loss_db=20):
-    """A simulated radio on a free port, never 1024, and a pipe with what a receiver on its cable would give."""
+    """A simulated radio on a free port, never 1024, and a pipe with what a receiver on its cable would give. Only for a
+    recorder that reads the pipe: the signal waits in memory until it does."""
     import numpy as np
     from rb_play_selftest import LoadRadio
     lock, queue, rng = threading.Lock(), [], np.random.default_rng(1)
@@ -141,15 +155,6 @@ def simulated(noise_db=-80, loss_db=20):
 
     class Air(LoadRadio):
         starved = 0
-
-        def __init__(self):
-            super().__init__()
-            radio = self
-
-            class Look:                          # the packets are looked at and not kept
-                def append(self, p):
-                    radio.look(p)
-            self.received = Look()
 
         def look(self, p):
             was = self.keyed
@@ -181,10 +186,7 @@ def simulated(noise_db=-80, loss_db=20):
                     os.write(start, np.rint(np.stack([out.real, out.imag], 1) * 32767).astype("<i2").tobytes())
             except OSError:                      # the recorder has ended
                 pass
-    radio = Air()
-    if radio.port == REAL_PORT:
-        raise Refused("the simulated radio got the real one's port")
-    radio.start()
+    radio = simulated_radio(Air)
     threading.Thread(target=radio.receiver, daemon=True).start()
     return radio, end
 
@@ -214,7 +216,10 @@ class Run:
 
     def start_recorder(self):
         a, source, stdin = self.a, [], subprocess.DEVNULL
-        if a.rehearse:
+        if a.rehearse and a.real_receiver:
+            from rb_play_selftest import LoadRadio
+            self.air = simulated_radio(LoadRadio)            # nobody would read its signal, so none is made
+        elif a.rehearse:
             self.air, stdin = simulated()
         if a.rehearse and not a.real_receiver:
             source = ["--source", "stdin", "--format", "cs16", "--audio-offset-hz", "0"]
@@ -320,7 +325,8 @@ class Run:
                 + f", overloads {(report.get('source') or {}).get('overloads', 'not known')}")
         if self.air:
             self.air.quit = True
-            say(f"simulated radio: {self.air.fpga.underruns} underruns, {self.air.starved} breaks")
+            say(f"simulated radio: {self.air.fpga.underruns} underruns"
+                + ("" if self.a.real_receiver else f", {self.air.starved} breaks"))
 
     def go(self):
         code, done = 0, 0

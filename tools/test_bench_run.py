@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import tracemalloc
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -19,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import bench_run  # noqa: E402
 import bench_sim  # noqa: E402
-from rb_play_selftest import write_wav  # noqa: E402
+from rb_play_selftest import LoadRadio, write_wav  # noqa: E402
 
 # Timers as files: armed by `sudo -n systemd-run`, taken away by `sudo -n systemctl stop`. FIRED makes them end at once.
 STUB = """#!/bin/sh
@@ -49,6 +50,17 @@ open(d + "/rx-1-00000.cs16.part", "wb").write(bytes(100000))
 end = time.time() + float(os.environ.get("RECORDER_S", 60))
 while time.time() < end: time.sleep(0.02)
 sys.exit(2)
+"""
+# A player that sends 4000 keyed packets, 10 s of signal, as fast as the simulated radio can look at them.
+FAST_PLAYER = """
+import datetime, json, socket, sys, time
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+port = int(sys.argv[sys.argv.index("--port") + 1])
+p = bytearray(1032); p[:4] = b"\\xef\\xfe\\x01\\x02"; p[11] = p[523] = 1
+for i in range(4000):
+    s.sendto(p, ("127.0.0.1", port))
+    if i % 20 == 19: time.sleep(0.005)
+print(json.dumps({"key_utc": datetime.datetime.now(datetime.timezone.utc).isoformat()}))
 """
 
 
@@ -197,6 +209,32 @@ class Bench(unittest.TestCase):
         self.assertNotIn("pinctrl", (self.d / "calls").read_text())
         self.assertIn("/usr/bin/true", (self.d / "calls").read_text())
         self.assertIn("--source stdin", self.lines("recorder")[0])
+
+    def test_a_rehearsal_with_the_real_receiver_keeps_no_signal(self):
+        self.stand_ins()
+        (self.d / "player.py").write_text(FAST_PLAYER)
+        looked, at_end = [0], {}
+        look, stop = LoadRadio.look, bench_run.Run.stop_recorder
+
+        def counted(radio, p):
+            looked[0] += radio.keyed
+            look(radio, p)
+
+        def stopped(run):
+            at_end.update(held=tracemalloc.get_traced_memory()[0], stdin=os.readlink(f"/proc/{run.recorder.pid}/fd/0"))
+            stop(run)
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        before = tracemalloc.get_traced_memory()[0]
+        with mock.patch.object(LoadRadio, "look", counted), mock.patch.object(bench_run.Run, "stop_recorder", stopped):
+            code, out = self.run_it("--real-receiver", how="--rehearse")
+        self.assertEqual(code, 0, out)
+        self.assertGreater(looked[0], 6000)                         # each would hold 2 kB: 12 MB
+        held = (at_end["held"] - before) / 1e6
+        print(f"held after {looked[0]} keyed packets: {held:.1f} MB", file=sys.stderr)
+        self.assertLess(held, 3)
+        self.assertEqual(at_end["stdin"], "/dev/null")
+        self.assertIn("--source sdrplay", self.lines("recorder")[0])
 
     def test_a_rehearsal_records_the_bursts_where_the_schedule_says(self):
         with mock.patch.object(bench_run, "QUIET_S", 3), mock.patch.object(bench_run, "pause", lambda *a: 3):
