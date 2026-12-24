@@ -36,8 +36,8 @@ Radioberry TX -> 10 W amp -> relay-switched low-pass filters -> SWR coupler -> T
 
 Decided by Alex on 2026-12-24. The case design is drawn; nothing here is built or measured. The two boxes come apart and join on the front with two jumpers, antenna and data.
 
-- Top box: Radioberry TX -> attenuator, about 10 dB (value set after measuring TX output) -> 2 W preamp -> filter set 1 -> T/R switch -> front antenna socket.
-- Amp base: antenna jumper -> T/R switch -> 20 dB attenuator -> 10 W amp -> filter set 2 -> T/R switch -> SWR coupler -> tuner -> antenna. On receive, the two switches route the signal around the amp.
+- Top box: Radioberry TX -> 2 W preamp -> filter set 1 -> T/R switch -> front antenna socket.
+- Amp base: antenna jumper -> T/R switch -> 10 W amp -> filter set 2 -> T/R switch -> SWR coupler -> tuner -> antenna. On receive, the two switches route the signal around the amp.
 
 The second filter set is needed because the 10 W amp makes its own harmonics after the first set.
 
@@ -49,7 +49,8 @@ Extra parts for the amp base, none ordered:
 | [QRP Labs LPF kits](https://shop.qrp-labs.com/LPF) | 5 | $4.60 each | 80, 60, 40, 20, 10 m |
 | [Easy TR Switch](https://qrpkits.com/eztrswitch.html) | 2 | $20 each | The one in the first list goes in the top box |
 | Amp and filter controller | 1 | build | The code runs one set today and needs a change for two |
-| Attenuator, 20 dB, 5 W or more, 50 ohm | 1 | not priced | The amp wants 25 to 30 mW. Never connect 2 W straight to it |
+
+There are no fixed attenuators: levels are set with the Radioberry's drive (Alex, 2026-12-24). The amp wants 25 to 30 mW and the preamp can give 2 W, so the drive has to be turned down whenever the base is connected.
 
 The filter kits are rated for 10 W, so run the amp from 12 V at 10 W or less, not at its 20 W, 13.8 V setting.
 
