@@ -50,7 +50,7 @@ Extra parts for the amp base, none ordered:
 | [Easy TR Switch](https://qrpkits.com/eztrswitch.html) | 2 | $20 each | The one in the first list goes in the top box |
 | Amp and filter controller | 1 | build | The code runs one set today and needs a change for two |
 
-There are no fixed attenuators: levels are set with the Radioberry's drive (Alex, 2026-12-24). The amp wants 25 to 30 mW and the preamp can give 2 W, so the drive has to be turned down whenever the base is connected.
+There are no fixed attenuators: levels are set with the Radioberry's drive (Alex, 2026-12-24). The amp wants 25 to 30 mW and the preamp can give 2 W, so the drive has to be turned down whenever the base is connected. Open problem: the drive register covers only 17 dB, and the first transmission after a driver load was about 20 dB too strong ([characterization](docs/CHARACTERIZATION.md)). Solve both before connecting the 10 W amp.
 
 The filter kits are rated for 10 W, so run the amp from 12 V at 10 W or less, not at its 20 W, 13.8 V setting.
 
