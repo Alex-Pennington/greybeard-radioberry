@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Play prepared I/Q or audio files of up to one hour through the Radioberry into a dummy load.
 
-Tested against a simulated radio only. Use, limits and first steps: docs/RB_PLAY.md.
+Has keyed the real radio into a dummy load, at drive 0 and peak 0.1, for up to 50 s. The rest is tested against a
+simulated radio only. Results, use, limits and first steps: docs/RB_PLAY.md.
 
 Input: a 48 kHz mono PCM WAV file, sent as upper sideband, or a complex I/Q file with a JSON sidecar.
 The file is streamed from disk. Packets follow the radio's own sample clock: one is sent for each one
@@ -241,10 +242,17 @@ class Source:
         """The transmit words, in whole packets."""
         if self.now_stamp() != self.stamp:
             raise FileRefused(f"{self.name}: changed since it was checked")
+        rest = np.zeros(0, complex)             # less than a packet, kept for the next block
         for z in self.blocks():
             if not np.abs(z).max() <= self.peak * (1 + 1e-6):       # overwritten after the check
                 raise FileRefused(f"{self.name}: louder than when it was checked")
-            yield wire(np.pad(z, (0, -len(z) % PACKET)), self.gain)
+            z = np.concatenate([rest, z])
+            whole = len(z) - len(z) % PACKET
+            rest = z[whole:]
+            if whole:
+                yield wire(z[:whole], self.gain)
+        if len(rest):                           # only here silence fills up a packet: after the last sample
+            yield wire(np.pad(rest, (0, PACKET - len(rest))), self.gain)
 
 
 class Reader(threading.Thread):

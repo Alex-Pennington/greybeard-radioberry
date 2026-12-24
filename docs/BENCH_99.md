@@ -46,8 +46,10 @@ Do not commit the files. On a computer with `gh`, then copy the folder to the Pi
 gh run download RUN_NUMBER -R Alex-Pennington/greybeard-radioberry -n bench-99-signals -D bench-99-signals
 ```
 
-Every file is a whole number of the player's packets (126 samples). `rb_play.py` puts up to 2.6 ms of silence about 11 ms before the end of any other
-WAV file. In the simulation 15 modes then failed, all Appendix D, most of them in the last block. The runner refuses such files.
+Every file is a whole number of the player's packets (126 samples), and the runner refuses any other file. `rb_play.py` adds
+silence only after the last sample of a file. An earlier version padded the last block it read from a WAV file, which put up to
+2.6 ms of silence about 11 ms before the end of a WAV file of another length; in the simulation 15 modes then failed, all
+Appendix D, most of them in the last block.
 
 ## Run
 
