@@ -106,7 +106,7 @@ It does not start by itself. A restart of the Pi deletes `/run/hours-run.env`, s
 ## Time and space
 
 With `--duty 0.9`, the default here and the player's largest value, each hour is followed by a rest of 6.7 minutes. That is 67 minutes per mode, with 90 % of the time on
-the air. **All 99 modes take about 111 hours, 4.6 days** (calculated), and longer by the player's check of each file and by every copy that takes longer than the rest.
+the air. **All 99 modes take about 110 hours, 4.6 days** (calculated), and longer by the player's check of each file and by every copy that takes longer than the rest.
 The copy runs during the rest.
 
 - Recording: 480 kB/s, 1.73 GB per hour of signal, 171 GB for all 99. The runner wants room for the next hour and 3 GB more, or it stops.
@@ -117,10 +117,18 @@ The copy runs during the rest.
 In CI the file goes through the player's own filter and level, then a calculated cable: 40 dB in 3 kHz, 20 Hz frequency offset, 50 ppm clock error. The modem's own live receiver
 gets it as fast as it reads. Synthetic signals, no radio and no recorder.
 
-| Mode | Result | Receiver's memory | Its processor time |
-|---|---|---|---|
-| 75S | Every bit right, x86 and arm64 | 6.9 to 7.3 GB | 265 to 352 s |
-| 600S | Every bit right, x86 and arm64 | 3.9 GB | 355 s |
+**Every bit was right in all 19 modes tried, on x86 and on arm64**, with one burst found and the end of message. The largest figure of the two:
+
+| Modes | Receiver's memory | Its processor time |
+|---|---|---|
+| 75S 75L | 7.3 GB | 6 minutes |
+| 150S 600S 2400S | 4.0 GB | 8 minutes |
+| 2400L | 1.4 GB | 16 minutes |
+| 4800S | 4.1 GB | 29 minutes |
+| C3200US C3200VL C6400M C9600VL C12800US | 1.8 GB | 6 minutes |
+| D0S D0L D1U D3S D7M D12L D13L | 0.12 GB | 3 minutes |
+
+So a serial mode's hour does not fit into the memory of a Pi 4 with 1 GB, and 75 bps needs a computer with more than 8 GB (it ran with 16). The other 80 modes were made and checked by the player, not decoded.
 
 ## Not proven
 
