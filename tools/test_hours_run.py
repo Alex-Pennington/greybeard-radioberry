@@ -176,7 +176,7 @@ class Hours(unittest.TestCase):
         self.assertEqual(self.played(), ["75S"] + ["75L"] * 6 + ["D1U"])
 
     def test_a_gap_inside_does_not_count_and_one_outside_does(self):
-        for seconds, times in (("0.2", 2), ("3600", 1), ("-3600", 1)):
+        for seconds, times in (("2", 2), ("3600", 1), ("-3600", 1)):
             with self.subTest(seconds):
                 (self.d / "gap").write_text(seconds)
                 self.out = self.d / f"out{seconds}"
