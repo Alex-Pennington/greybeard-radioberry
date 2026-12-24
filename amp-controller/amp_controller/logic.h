@@ -6,7 +6,7 @@ enum Fault : uint8_t { OK = 0, LINK = 1, NO_FILTER = 2, SENSOR = 3, HOT = 4, SWR
 enum State : uint8_t { IDLE = 0, RELAY = 1, TX = 2, RELEASE = 3 };
 
 struct Inputs  { uint32_t ms; bool host_tx; uint32_t freq; int16_t c10; bool temp_ok; uint16_t fwd, rev; };
-struct Outputs { uint8_t filter; bool tr, bias; uint8_t fan; };   // filter: 0 = none, 1..5
+struct Outputs { uint8_t filter; bool tr, bias, fan; };   // filter: 0 = none, 1..5
 
 static inline uint8_t pick_filter(uint32_t f) {
   for (uint8_t i = 0; i < 5; i++) if (f >= FILTERS[i].lo_hz && f <= FILTERS[i].hi_hz) return i + 1;
@@ -18,7 +18,7 @@ class Controller {
   State state = IDLE;
   Fault fault = OK;
   bool  armed = false;          // needs to see "not transmitting" first, after start-up and every fault
-  Outputs out = {0, false, false, 100};
+  Outputs out = {0, false, false, true};
 
   void heard(uint32_t ms) { last_cmd = ms; have_cmd = true; }
 
@@ -68,7 +68,7 @@ class Controller {
     }
 
     if (ran && (uint32_t)(t - tx_end) >= FAN_RUN_ON_MS) ran = false;
-    out.fan = (state != IDLE || ran || !in.temp_ok || in.c10 >= FAN_C10) ? 100 : FAN_IDLE_PCT;
+    out.fan = FAN_ALWAYS || state != IDLE || ran || !in.temp_ok || in.c10 >= FAN_C10;
     return out;
   }
 

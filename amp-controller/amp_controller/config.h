@@ -2,7 +2,7 @@
 #pragma once
 #include <stdint.h>
 
-// ---- Filters, in the order they are wired to D2..D6 ----
+// ---- Filters, on relays IN8 down to IN4, which are D2..D6 ----
 // lo_hz and hi_hz are the transmit range each filter may be used for. Anything outside every
 // range is refused, because the wrong filter lets harmonics out or loads the amp badly.
 // STARTING VALUES ONLY: set hi_hz from the measured cutoff of each filter you build, and keep
@@ -18,14 +18,14 @@ static const Filter FILTERS[5] = {
 };
 
 // ---- Timing, milliseconds ----
-static const uint16_t RELAY_MS  = 20;      // let a relay close and settle before the next step
+static const uint16_t RELAY_MS  = 40;      // two relays in a row (relay board, then T/R or filter) must settle
 static const uint16_t LINK_MS   = 250;     // no good message from the Pi for this long: stop transmitting
 static const uint32_t MAX_TX_MS = 600000;  // longest single transmission, 10 minutes
 
 // ---- Temperature at the heatsink, tenths of a degree C ----
 static const int16_t HOT_C10  = 700;       // stop transmitting at 70 C
 static const int16_t COOL_C10 = 550;       // allow it again below 55 C
-static const int16_t FAN_C10  = 350;       // fan flat out above 35 C
+static const int16_t FAN_C10  = 350;       // fan always runs above 35 C
 
 // ---- SWR trip ----
 // rev/fwd detector voltage ratio: 0.33 is about 2:1, 0.50 about 3:1, 0.60 about 4:1.
@@ -34,5 +34,5 @@ static const uint16_t FWD_MIN = 40;        // ignore SWR when forward reads less
 static const uint16_t SWR_MS  = 100;       // must stay bad for this long
 
 // ---- Fan ----
-static const uint8_t  FAN_IDLE_PCT = 40;
-static const uint32_t FAN_RUN_ON_MS = 60000;  // flat out for this long after transmitting
+static const bool     FAN_ALWAYS = true;      // the Pi shares this air. false lets the fan stop when the amp is cool
+static const uint32_t FAN_RUN_ON_MS = 60000;  // keep running this long after transmitting

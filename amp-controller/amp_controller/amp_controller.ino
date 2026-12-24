@@ -1,9 +1,10 @@
 // Amp and filter controller for the Radioberry station. Arduino Nano, 5 V, 16 MHz.
+// It is soldered to a bought 8-relay board (12 V relays) whose inputs turn a relay ON when pulled LOW.
 //
-//   D2..D6  filter relays 1..5, through the ULN2803A (high = relay on)
-//   D7      T/R switch key,  2N7000 gate (high = transmit)
-//   D8      amp bias /TX,    2N7000 gate (high = bias on)
-//   D9      fan PWM, 25 kHz, 2N7000 gate (inverted: pin low = fan flat out)
+//   D2..D6  IN8..IN4  filter relays 1..5
+//   D7      IN3       T/R switch key
+//   D8      IN2       amp bias, /TX
+//   D9      IN1       stops the fan. The fan is on the normally closed contact, so it runs by default.
 //   D13     on-board light: steady = transmitting, blinks = fault number
 //   A0, A1  SWR bridge forward, reverse
 //   A2      heatsink thermistor, 10k NTC (B 3950) to ground, 10k to 5 V
@@ -20,6 +21,7 @@
 
 const uint8_t FILTER_PIN[5] = {2, 3, 4, 5, 6};
 const uint8_t TR_PIN = 7, BIAS_PIN = 8, FAN_PIN = 9, LIGHT_PIN = 13;
+const uint8_t ON = LOW, OFF = HIGH;       // relay board inputs
 
 Controller ctl;
 bool host_tx = false;
@@ -31,9 +33,9 @@ bool overflow = false;
 // If the main loop ever stalls, drop the amp and stay off until the Pi reopens the port.
 // An interrupt rather than a watchdog reset, because older Nano bootloaders hang after one.
 ISR(WDT_vect) {
-  PORTB &= ~_BV(PB0);                       // bias off first
-  for (volatile uint32_t i = 0; i < 30000; i++) {}  // roughly 20 ms or more
-  PORTD &= ~_BV(PD7);                       // then the T/R switch
+  PORTB |= _BV(PB0);                        // bias off first
+  for (volatile uint32_t i = 0; i < 30000; i++) {}  // roughly 60 ms
+  PORTD |= _BV(PD7);                        // then the T/R switch
   for (;;) {}
 }
 
@@ -46,18 +48,10 @@ void watchdog_on() {
   sei();
 }
 
-void fan(uint8_t pct) { OCR1A = (uint16_t)(639UL * (100 - pct) / 100); if (pct >= 100) { TCCR1A &= ~_BV(COM1A1); PORTB &= ~_BV(PB1); } else TCCR1A |= _BV(COM1A1); }
-
 void setup() {
-  for (uint8_t i = 0; i < 5; i++) { digitalWrite(FILTER_PIN[i], LOW); pinMode(FILTER_PIN[i], OUTPUT); }
-  digitalWrite(TR_PIN, LOW);   pinMode(TR_PIN, OUTPUT);
-  digitalWrite(BIAS_PIN, LOW); pinMode(BIAS_PIN, OUTPUT);
-  digitalWrite(FAN_PIN, LOW);  pinMode(FAN_PIN, OUTPUT);
+  // HIGH before OUTPUT, so no relay ever clicks at power-up.
+  for (uint8_t p = 2; p <= 9; p++) { digitalWrite(p, OFF); pinMode(p, OUTPUT); }
   pinMode(LIGHT_PIN, OUTPUT);
-  TCCR1A = _BV(WGM11);                              // fast PWM, top = ICR1
-  TCCR1B = _BV(WGM13) | _BV(WGM12) | _BV(CS10);
-  ICR1 = 639;                                       // 16 MHz / 640 = 25 kHz
-  fan(100);
   Serial.begin(115200);
   watchdog_on();
 }
@@ -132,11 +126,11 @@ void loop() {
   in.temp_ok = temperature(in.c10);
   in.ms = millis();
   const Outputs &o = ctl.step(in);
-  digitalWrite(BIAS_PIN, o.bias);
-  digitalWrite(TR_PIN, o.tr);
-  for (uint8_t i = 0; i < 5; i++) if (o.filter != i + 1) digitalWrite(FILTER_PIN[i], LOW);  // old one off first
-  if (o.filter) digitalWrite(FILTER_PIN[o.filter - 1], HIGH);
-  fan(o.fan);
+  digitalWrite(BIAS_PIN, o.bias ? ON : OFF);
+  digitalWrite(TR_PIN, o.tr ? ON : OFF);
+  for (uint8_t i = 0; i < 5; i++) if (o.filter != i + 1) digitalWrite(FILTER_PIN[i], OFF);  // old one off first
+  if (o.filter) digitalWrite(FILTER_PIN[o.filter - 1], ON);
+  digitalWrite(FAN_PIN, o.fan ? OFF : ON);
   light(in.ms);
   if (answer) reply(seq, in);
 }

@@ -12,10 +12,10 @@ struct Rig {
 };
 int main() {
   { Rig r; r.run(200); CHECK(r.c.armed && r.c.out.filter == 3 && !r.c.out.tr);
-    r.key(true); r.run(2); CHECK(r.c.out.tr && !r.c.out.bias); r.run(17); CHECK(!r.c.out.bias); r.run(5); CHECK(r.c.out.bias && r.c.state == TX);
-    r.key(false); r.run(1); CHECK(!r.c.out.bias && r.c.out.tr); r.run(22); CHECK(!r.c.out.tr); CHECK(r.c.out.fan == 100); r.run(61000); CHECK(r.c.out.fan == FAN_IDLE_PCT); }
+    r.key(true); r.run(2); CHECK(r.c.out.tr && !r.c.out.bias); r.run(RELAY_MS - 3); CHECK(!r.c.out.bias); r.run(5); CHECK(r.c.out.bias && r.c.state == TX);
+    r.key(false); r.run(1); CHECK(!r.c.out.bias && r.c.out.tr); r.run(RELAY_MS + 2); CHECK(!r.c.out.tr); CHECK(r.c.out.fan); r.run(61000); CHECK(r.c.out.fan == FAN_ALWAYS); }
   { Rig r; r.in.host_tx = true; r.run(2000); CHECK(!r.c.out.bias && !r.c.out.tr); r.key(false); r.run(60); r.key(true); r.run(100); CHECK(r.c.out.bias); }      // keyed at start-up
-  { Rig r; r.run(200); r.key(true); r.run(100); r.link = false; r.run(302); CHECK(!r.c.out.bias && r.c.fault == LINK); r.run(30); CHECK(!r.c.out.tr);
+  { Rig r; r.run(200); r.key(true); r.run(100); r.link = false; r.run(302); CHECK(!r.c.out.bias && r.c.fault == LINK); r.run(RELAY_MS + 10); CHECK(!r.c.out.tr);
     r.link = true; r.run(1000); CHECK(!r.c.out.bias); r.key(false); r.run(100); r.key(true); r.run(100); CHECK(r.c.out.bias); }                              // link loss
   for (uint32_t f : {0u, 1900000u, 8000000u, 9999999u, 18100000u, 30000000u, 4294967295u}) { Rig r; r.in.freq = f; r.run(200); r.key(true); r.run(500); CHECK(!r.c.out.tr && !r.c.out.bias && r.c.fault == NO_FILTER); }
   { Rig r; r.run(200); r.key(true); r.run(100); r.in.freq = 14200000; bool gap = false; for (int i = 0; i < 200; i++) { r.run(1); if (!r.c.out.tr) gap = true; } CHECK(gap && r.c.out.bias && r.c.out.filter == 4); }
@@ -45,7 +45,7 @@ int main() {
       if (o.bias && !p.bias) CHECK(p.tr && in.ms - tr_on >= RELAY_MS);
       if (!o.tr && p.tr) CHECK(!p.bias && in.ms - bias_off >= RELAY_MS);
       if (o.filter != p.filter) { CHECK(!o.tr && !p.tr && !o.bias); filt = in.ms; }
-      if (o.bias) { tx++; CHECK(o.tr && o.filter && o.filter == pick_filter(in.freq) && in.host_tx && in.temp_ok && in.c10 < HOT_C10 && in.ms - heard <= LINK_MS && !c.fault && o.fan == 100); }
+      if (o.bias) { tx++; CHECK(o.tr && o.filter && o.filter == pick_filter(in.freq) && in.host_tx && in.temp_ok && in.c10 < HOT_C10 && in.ms - heard <= LINK_MS && !c.fault && o.fan); }
       p = o;
     }
   }

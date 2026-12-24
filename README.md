@@ -28,13 +28,13 @@ Radioberry TX -> 10 W amp -> relay-switched low-pass filters -> SWR coupler -> T
 | Amplifier | [QRP Labs 10 W HF linear](https://shop.qrp-labs.com/linear) | $26 | 26 dB gain, 1.8-30 MHz; 10 W at 12 V, 20 W at 13.8 V |
 | T/R switch | [Pacific Antenna Easy TR Switch](https://qrpkits.com/eztrswitch.html) | $20 | 150 W, 160-6 m, keyed by grounding a control pin |
 | SWR coupler | [Kits and Parts Universal SWR bridge V1.5](https://kitsandparts.com/bridge1.5.php) | not listed | 1.8-30 MHz, 1N5711 detectors; DC outputs to controller through a divider |
-| Amp / filter controller | [Our own, Arduino Nano](amp-controller/README.md) | build | USB to the Pi 4; tested in simulation only. Replaces the RB2AMPController |
+| Amp / filter controller | [Our own, Arduino Nano on an 8-relay board](amp-controller/README.md) | build | USB to the Pi 4; tested in simulation only. Replaces the RB2AMPController |
 | Tuner | [N7DDC ATU-100](https://github.com/Dfinitski/N7DDC-ATU-100-mini-and-extended-boards) | parts ordered | 7x7 relay L network; we drive it from an Arduino instead of the PIC, PC control over USB serial |
 | Dummy load | QRP Labs 50 ohm 20 W | $8.50 | bench |
 
 ## Open items
 
 - Johan's Juice filter-switch points are coarse (the 40 m filter is chosen from 6 to 8 MHz, which cuts a channel near 7.5 MHz). Set them from the measured cutoff of each built filter.
-- Trace the QRP Labs board's 2x5 control header before wiring it to our controller, and measure the amp's idle /TX voltage.
+- Trace the QRP Labs board's 2x5 control header before wiring it to our controller.
 - Drive: the Radioberry gives about +10 dBm, so the amp makes about 4 W at 12 V. A driver to about +14 dBm is needed for 10 W.
 - Ask the seller whether the Radioberry FPGA is 10CL016 or 10CL025 (both are supported).

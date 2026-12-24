@@ -1,5 +1,5 @@
 /* Runs the compiled Arduino program on a simulated ATmega328P in real time, on a pseudo serial port.
- * Prints "ms PINS" whenever an output changes. Control on stdin: "adc CH MV", "fan", "quit". */
+ * Prints "ms PINS" whenever an output changes. Control on stdin: "adc CH MV", "quit". */
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <pty.h>
@@ -35,14 +35,14 @@ int main(int c, char **v) {
 		avr_cycle_count_t goal = (avr_cycle_count_t)((now() - start) * 16000);
 		while (avr->cycle < goal) {
 			int st = avr_run(avr); if (st == cpu_Done || st == cpu_Crashed) { printf("crashed\n"); return 2; }
-			int pins = (avr->data[0x2B] & 0xFC) | (avr->data[0x25] & 1);      /* PORTD 2..7, PB0 */
-			if (pins != last) { last = pins; printf("%.1f F=%d TR=%d BIAS=%d\n", avr->cycle / 16000.0, (pins >> 2) & 31, pins >> 7, pins & 1); fflush(stdout); }
+			/* Relay inputs are active low: on = pin is an output and low. D2..D7, D8; bit 1 = fan stopped (D9). */
+			int pins = (avr->data[0x2A] & ~avr->data[0x2B] & 0xFC) | (avr->data[0x24] & ~avr->data[0x25] & 1) | (avr->data[0x24] & ~avr->data[0x25] & 2);
+			if (pins != last) { last = pins; printf("%.1f F=%d TR=%d BIAS=%d FANSTOP=%d\n", avr->cycle / 16000.0, (pins >> 2) & 31, pins >> 7, pins & 1, (pins >> 1) & 1); fflush(stdout); }
 			if (qh != qt && room && avr->cycle >= next) { avr_raise_irq(U(UART_IRQ_INPUT), q[qh++ & 4095]); next = avr->cycle + 1389; }
 		}
 		unsigned char b[256]; ssize_t g = read(m, b, sizeof b); for (ssize_t i = 0; i < g; i++) q[qt++ & 4095] = b[i];
 		char k; while (read(0, &k, 1) == 1) { if (k != '\n') { if (n < 255) in[n++] = k; continue; } in[n] = 0; n = 0; int ch, mv;
 			if (sscanf(in, "adc %d %d", &ch, &mv) == 2) ADC(ch, mv);
-			else if (!strcmp(in, "fan")) { printf("fan top=%d ocr=%d com=%d\n", avr->data[0x86] | avr->data[0x87] << 8, avr->data[0x88] | avr->data[0x89] << 8, avr->data[0x80] >> 6); fflush(stdout); }
 			else if (!strcmp(in, "quit")) return 0; }
 		usleep(200);
 	}
