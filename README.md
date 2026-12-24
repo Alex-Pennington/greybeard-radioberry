@@ -34,25 +34,19 @@ Radioberry TX -> 10 W amp -> relay-switched low-pass filters -> SWR coupler -> T
 
 ## Version 2: a 2 W radio on a separate amp base
 
-Decided by Alex on 2026-12-24. The case design is drawn; nothing here is built or measured. The two boxes come apart and join on the front with two jumpers, antenna and data.
+Decided by Alex on 2026-12-24. The case design is drawn; nothing here is built or measured. The two boxes come apart and join on the front with short jumpers.
 
-- Top box: Radioberry TX -> 2 W preamp -> filter set 1 -> T/R switch -> front antenna socket.
-- Amp base: antenna jumper -> T/R switch -> 10 W amp -> filter set 2 -> T/R switch -> SWR coupler -> tuner -> antenna. On receive, the two switches route the signal around the amp.
+One filter board serves both boxes, because the amp's output returns through the filters in the top box:
 
-The second filter set is needed because the 10 W amp makes its own harmonics after the first set.
+Radioberry TX -> 2 W preamp -> AMP OUT socket -> resistor attenuator -> 10 W amp -> AMP IN socket -> filters -> T/R switch -> radio ANT socket -> SWR coupler -> tuner -> antenna.
 
-Extra parts for the amp base, none ordered:
+- Top box: Pi, Radioberry, preamp, filters, T/R switch, controller. By itself, a short coax joins AMP OUT to AMP IN and the antenna goes on the radio's own ANT socket.
+- Amp base: resistor attenuator, 10 W amp, SWR coupler, tuner and its Nano.
+- Front jumpers: three coax and one data cable. The data cable also has to carry the amp's bias control and temperature reading.
 
-| Part | Quantity | Price | Notes |
-|---|---|---|---|
-| [QRP Labs relay-switched LPF board](https://shop.qrp-labs.com/ULPF) | 1 | $16 | Same as filter set 1 |
-| [QRP Labs LPF kits](https://shop.qrp-labs.com/LPF) | 5 | $4.60 each | 80, 60, 40, 20, 10 m |
-| [Easy TR Switch](https://qrpkits.com/eztrswitch.html) | 2 | $20 each | The one in the first list goes in the top box |
-| Amp and filter controller | 1 | build | The code runs one set today and needs a change for two |
+Resistor attenuator, about 18 dB: 62 ohm 3 W to ground on the radio side, 200 ohm 1 W in series, 62 ohm to ground on the amp side. Film or metal oxide, not wirewound. It turns 2 W into about 32 mW; the amp wants 25 to 30 mW. It also limits the damage if a transmission comes out too strong, which was seen after a driver load ([characterization](docs/CHARACTERIZATION.md)).
 
-There are no fixed attenuators: levels are set with the Radioberry's drive (Alex, 2026-12-24). The amp wants 25 to 30 mW and the preamp can give 2 W, so the drive has to be turned down whenever the base is connected. Open problem: the drive register covers only 17 dB, and the first transmission after a driver load was about 20 dB too strong ([characterization](docs/CHARACTERIZATION.md)). Solve both before connecting the 10 W amp.
-
-The filter kits are rated for 10 W, so run the amp from 12 V at 10 W or less, not at its 20 W, 13.8 V setting.
+The filter kits are rated for at least 10 W, so run the amp from 12 V at 10 W or less, not at its 20 W, 13.8 V setting. Do not key the amp unless AMP IN and the antenna are connected.
 
 ## Open items
 
