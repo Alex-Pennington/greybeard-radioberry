@@ -72,8 +72,8 @@ def read_set(folder, first=None, only=None):
                 raise Refused(f"{r['file']} is not the file of the manifest: its SHA-256 differs")
             source = rb_play.Source(str(r["path"]))
             if source.frames % rb_play.PACKET:
-                raise Refused(f"{r['file']} is not a whole number of packets of {rb_play.PACKET} samples: the player would "
-                              "put silence into its last 11 ms")
+                raise Refused(f"{r['file']} is not a whole number of packets of {rb_play.PACKET} samples, as "
+                              "every file of the signal set is")
             r["key_s"], r["longest_s"] = rb_play.planned_seconds(source), rb_play.longest_seconds([source])
             source.f.close()
             if r["longest_s"] > rb_play.BENCH_SECONDS:

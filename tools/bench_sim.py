@@ -116,31 +116,45 @@ def seconds(text):
     return datetime.datetime.fromisoformat(text).timestamp()
 
 
-def recording(prefix):
-    """(when it began, its samples from -1 to 1) of a recorder's WAV files."""
-    files = sorted(prefix.parent.glob(prefix.name + "-[0-9]*.wav"))
-    if not files:
-        sys.exit(f"no {prefix}-00000.wav")
-    parts = []
-    for f in files:
-        with wave.open(str(f)) as w:
-            parts.append(np.frombuffer(w.readframes(w.getnframes()), "<i2"))
-    return seconds(json.loads(Path(str(files[0]) + ".json").read_text())["start_utc"]), np.concatenate(parts) / np.float32(32768)
+class Recording:
+    """A recorder's WAV files as one stretch of samples. Only what is asked for is read: this runs on the Pi that keys the
+    radio, and an hour of samples does not fit into its memory."""
+
+    def __init__(self, prefix):
+        paths = sorted(prefix.parent.glob(prefix.name + "-[0-9]*.wav"))
+        if not paths:
+            sys.exit(f"no {prefix}-00000.wav")
+        self.began, self.files, at = seconds(json.loads(Path(str(paths[0]) + ".json").read_text())["start_utc"]), [], 0
+        for path in paths:
+            with wave.open(str(path)) as w:
+                self.files.append((path, at, at + w.getnframes()))
+            at = self.files[-1][2]
+
+    def read(self, a, b):
+        """Samples a to b, from -1 to 1. What lies outside the recording is left out."""
+        parts = [np.zeros(0, "<i2")]
+        for path, first, end in self.files:
+            lo, hi = max(a, first), min(b, end)
+            if lo < hi:
+                with wave.open(str(path)) as w:
+                    w.setpos(lo - first)
+                    parts.append(np.frombuffer(w.readframes(hi - lo), "<i2"))
+        return np.concatenate(parts) / np.float32(32768)
 
 
 def levels(prefix, schedule):
     """[(schedule line, dB of the burst's mean power against a full-scale 1, its signal-to-noise ratio)], between 300 and
     3300 Hz. The noise is taken from the two seconds that end 2.5 s before each burst's time in the schedule."""
-    (began, x), out = recording(prefix), []
+    recording, out = Recording(prefix), []
 
     def level(a, b):
-        y = x[max(0, int(a * FS)):max(0, int(b * FS))]
+        y = recording.read(max(0, int(a * FS)), max(0, int(b * FS)))
         if len(y) < FS // 2:
             return None
         s = np.abs(np.fft.rfft(y)) ** 2
         return 2 * float(s[300 * len(y) // FS:3300 * len(y) // FS].sum()) / len(y) ** 2 + 1e-15
     for s in map(json.loads, schedule.read_text().splitlines()):
-        at = s["start"] if type(s["start"]) in (int, float) else seconds(s["start"]) - began
+        at = s["start"] if type(s["start"]) in (int, float) else seconds(s["start"]) - recording.began
         noise, whole = level(at - 4.5, at - 2.5), level(at + 2, at + s["length_s"] - 2)
         if noise and whole:
             out.append((s, 10 * math.log10(whole), 10 * math.log10(max(whole - noise, 1e-15) / noise)))
