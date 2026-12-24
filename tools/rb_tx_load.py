@@ -339,9 +339,13 @@ class Cutoff:
                 for s in signals:
                     signal.signal(s, signal.SIG_IGN)
                 signal.pthread_sigmask(signal.SIG_SETMASK, old)
-                if os.read(r, 1) not in (b"", b"d"):
-                    cutoff(r, command, limit, port, log)
-                os._exit(0)
+                if os.read(r, 1) in (b"", b"d"):
+                    os._exit(0)
+                while True:                 # armed: from here on only a cut or a "d" ends this process
+                    try:
+                        cutoff(r, command, limit, port, log)
+                    except BaseException:
+                        time.sleep(0.1)
             finally:
                 os._exit(10)
         signal.pthread_sigmask(signal.SIG_SETMASK, old)
