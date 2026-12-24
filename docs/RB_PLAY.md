@@ -112,7 +112,7 @@ The log keeps two facts apart, because a command that succeeded does not prove t
 | In the log | Meaning |
 |---|---|
 | `cut_command_succeeded` | `true` or `false`; `null` if no cut was needed. `cutoff` is `fired` only if it is `true` |
-| `samples_after_cut` | `stopped` or `constant`: the cut worked. `STILL ARRIVING`: the radio may still be keyed. `had stopped before the cut`: this shows nothing about the cut, so the radio may still be keyed |
+| `samples_after_cut` | `stopped` or `constant`: the cut worked. `STILL ARRIVING`: the radio may still be keyed. `had stopped before the cut` or `all -1 already before the cut`: this shows nothing about the cut, so the radio may still be keyed |
 
 If the player itself was killed, nobody looks at the samples; the cutoff's log only tells about the command.
 
@@ -141,8 +141,9 @@ plays on at normal priority. To allow it, see [Prepare](#prepare), step P5.
 If whoever starts the player already has real-time priority and the cutoff cannot get its own, the player gives the inherited one up:
 it never runs above its cutoff.
 
-The cutoff starts the cut command with a real `fork()`, so that a start that hangs with the SD card does not freeze the cutoff too. Python 3.11.2, the one
-on the Pi, did freeze. With locked memory and real-time priority, 50 starts of an empty command took 3.0 ms each to its end, 3.4 ms at most, on a cloud
+The cutoff starts the cut command with a real `fork()`, so that a start that hangs does not freeze the cutoff too. Python 3.11.2, the one
+on the Pi, did freeze. This was tested with a locked file on cloud computers, not with a hung SD card and not on a Pi. That the priorities and the
+locked memory help on a Pi is unproven too. With locked memory and real-time priority, 50 starts of an empty command took 3.0 ms each to its end, 3.4 ms at most, on a cloud
 arm64 computer (2.5 and 2.9 ms on x86). Before, it was about 0.8 ms. On a Pi this is not measured. `python3 tools/test_rb_tx_safety.py CutAlone` prints it. The `sudo` and `pinctrl` programs are still read
 from the SD card, so **a hung card can stop the cutoff**.
 
@@ -383,7 +384,7 @@ sudo -K; time sudo -n pinctrl set 27 op dl; command -v pinctrl
 - Seen on the real radio: the command took 0.03 s, exit code 0, and it did stop the radio. The samples became -1, all of them, and 46 ms
   later the radio seemed to report an active key input (`C0=0x17`). Nothing was keyed: a cut FPGA reads as all ones. `rb_rx.py`
   then ended with exit code 3 and `key or PTT input active`; it now says what it is, with exit code 2.
-- If A says `key or PTT input active`: that is a real key input. Find what is connected to it, and do not go on before it is gone.
+- If A says `key or PTT input active`: take it as a real key input. Find what is connected to it, and do not go on before it is gone.
 - If B says `a password is required`: the cutoff cannot work. On this Pi `sudo` should ask for none. Where it does, allow this one command,
   look for `parsed OK`, and do step 1 again:
   ```

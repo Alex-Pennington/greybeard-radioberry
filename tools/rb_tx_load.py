@@ -209,7 +209,8 @@ class Try:
 
 def cut(fd, command, port, log, reason=""):
     """Run the cut command again and again until it succeeds. The radio may be keyed: never give up.
-    Every round tries first and reports then."""
+    Every round tries first and reports then. Only the player's pipe is closed before: that cannot hang, and a try's new
+    process would get a copy of it. Stuck before its command starts, it would keep the pipe open and the player keyed."""
     files = cut_mark(port), log
     tries, n, rounds, fault = [], 0, 0, None
     while True:
@@ -217,6 +218,12 @@ def cut(fd, command, port, log, reason=""):
             if rounds:
                 time.sleep(CUT_PAUSE)
             rounds += 1
+            if fd is not None:
+                closing, fd = fd, None
+                try:
+                    os.close(closing)           # the player's next beat fails, and it unkeys
+                except OSError:
+                    pass
             tries = [t for t in tries if t.code() in (None, 0)]     # a slow earlier try may still succeed
             new = None
             if len(tries) < CUT_AT_ONCE:
@@ -224,9 +231,7 @@ def cut(fd, command, port, log, reason=""):
                 new = Try(command)
                 tries.append(new)
             end = time.monotonic() + CUT_TRY
-            if fd is not None:
-                closing, fd = fd, None
-                os.close(closing)               # the player's next beat fails, and it unkeys
+            if rounds == 1:
                 report_cut("cutting: resetting the FPGA" + reason, *files)
             if fault:
                 told, fault = fault, None
@@ -306,8 +311,9 @@ def real_time(priority):
 
 
 def normal_priority():
-    """Give up a real-time priority that came from whoever started this program. Always allowed."""
-    if (policy := os.sched_getscheduler(0)) != os.SCHED_OTHER:
+    """Give up a real-time priority that came from whoever started this program. That is always allowed.
+    Leave any other: Linux may forbid the way from idle priority back to normal."""
+    if (policy := os.sched_getscheduler(0)) & ~os.SCHED_RESET_ON_FORK in (os.SCHED_FIFO, os.SCHED_RR):
         os.sched_setscheduler(0, os.SCHED_OTHER | policy & os.SCHED_RESET_ON_FORK, os.sched_param(0))
 
 
@@ -435,6 +441,7 @@ class LoadTest(rb_rx.Receiver):
         self.unkey_confirmed, self.unkey_reason = False, "not keyed"
         self.cut = self.unkey_at = self.unkey_utc = self.samples_after_cut = None
         self.heard_at = 0.0                 # when samples last arrived
+        self.ones_before_cut = False        # the samples were all -1 when the cutoff took its last beat
 
     now = staticmethod(time.monotonic)
 
@@ -501,6 +508,8 @@ class LoadTest(rb_rx.Receiver):
                     heard += len(got)
                     last = got[-1] if got else last
                 self.cut.beat()
+                if got:
+                    self.ones_before_cut = rb_rx.all_ones(got[-1])
                 for p in got:
                     self.keep(p)
             except (OSError, RadioError, KeyActive):    # nothing may break into the unkeying
@@ -539,7 +548,8 @@ class LoadTest(rb_rx.Receiver):
                 continue
             if now - start > 0.3:           # after what was still waiting in the socket
                 seen.update(p[i:i + 6] for p in got if p[:4] == b"\xef\xfe\x01\x06" for i in range(16, 520, 8))
-        self.samples_after_cut = "STILL ARRIVING" if len(seen) > 1 else "constant" if seen else \
+        self.samples_after_cut = "STILL ARRIVING" if len(seen) > 1 else \
+            "all -1 already before the cut" if seen and self.ones_before_cut else "constant" if seen else \
             "stopped" if before else "had stopped before the cut"
 
     def finish(self, unkeyed):
