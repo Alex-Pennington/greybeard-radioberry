@@ -3,14 +3,39 @@
 `rb_play.py` plays prepared test signals of up to one hour through the
 Radioberry on a Raspberry Pi 4.
 
-**Status: tested against a simulated radio only.** It has run on a Pi 4, but it has never keyed a real radio. The
-simulated radio copies what [the notes](RB_PLAY_NOTES.md) found in the upstream source ("the notes" below:
+**Status: it has keyed the station's real radio, on a Pi 4, into a dummy load, at drive 0 and peak 0.1, for up to 50 s**
+([results](#results-on-the-real-radio)). No power was measured. Everything else here was tested against a simulated radio, which copies what [the notes](RB_PLAY_NOTES.md) found in the upstream source ("the notes" below:
 `docs/RB_PLAY_NOTES.md`, from reading only; nothing in them was run). The notes cover gateware 73.3; the board reports 73.4. So whatever
-rests on them is unproven on this board.
+rests on them is unproven on this board, unless the results say otherwise.
 
 A [first safety review](reviews/2026-12-23-rb-play-safety.md) found 18 faults and a [second one](reviews/2026-12-23-rb-play-safety-2.md)
 14. They are fixed here as far as a program can fix them. What is left is under
 [What the cutoff cannot do](#what-the-cutoff-cannot-do).
+
+## Results on the real radio
+
+2026-12-24, one Radioberry on one Pi 4, 10 MHz, dummy load, drive 0, peak 0.1. A second timer on the Pi stood ready to cut in every
+run. An SDRplay RSP2 on the same Pi listened to what leaked from the load. The steps are those of
+[First steps](#first-steps-on-the-real-radio).
+
+| Test | Result |
+|---|---|
+| All tests of `tools/` on this Pi | 213 of 213 passed |
+| Player killed with `kill -9` while another program received, nothing keyed | FPGA reset pin low after 0.09 s, first try. The receiver reported `all -1` |
+| Step 2, 5 s tone | Exit code 0, no underrun. The tone was about 1000 Hz above the set frequency and ended after 5 s |
+| Step 3, does the radio show its key? | **No.** `key_reported_packets` 0. The radio's own receiver heard the signal only while it was keyed |
+| Step 4, player killed while keyed | Reset pin low after 0.035 s, first try. The SDRplay heard the signal end |
+| Step 4, player stopped while keyed | Cut on the first try, 0.52 s after the stop |
+| Step 5, player and cutoff both killed | systemd cut: pin low 0.1 s later |
+| Step 6, 50 s tone | Exit code 0, no underrun, no gap, lowest buffer 46.6 ms. The SDRplay heard 50 s without a break, then silence |
+| Player to a **simulated** radio for 1 hour while the SDRplay recorded on the same Pi | No underrun, no gap, lowest buffer 24.2 ms, 0.14 processor seconds per second, 41.5 MB. 36 °C at most, no throttling |
+
+What they do not show:
+
+- **The output power.** The SDRplay hears only a weak leak from the load.
+- In the test with the stopped player the tone stops with the player. Only the pin and the cutoff's log show that the cut worked.
+- A cut with a hung SD card. An external cutoff: there is none yet.
+- One hour on the real radio, any other drive or peak, and any other board.
 
 ## Use
 
@@ -124,11 +149,12 @@ Pi clears it, so after that the option is not needed. A cut command run by hand 
 ### Was it really unkeyed?
 
 `unkey_confirmed` in the log is `true` only if the radio showed its key state in the packets it sent while keyed, and
-then no longer. **Nobody has seen yet whether the real radio shows it.** After a cut it seems to, falsely: a cut FPGA reads as all ones,
+then no longer. **The station's radio does not show it** ([results](#results-on-the-real-radio)): there it is always `false`, and the player
+always says `not confirmed`. After a cut the radio seems to show it, falsely: a cut FPGA reads as all ones,
 the key flag too. So packets whose samples are all -1 never count as showing the key, nor as unkeyed. If they come while the player
 is keyed, or at its end, the cutoff acts: the FPGA has lost its program, and nothing shows that the radio unkeyed first. If it does not, the log says
 `false`, with the reason in `unkey_reason`, and the exit code can still be 0: then the player knows only that samples
-still arrived while it unkeyed. The terminal then says `the end of the transmission is not confirmed`: look at the second
+still arrived while it unkeyed. The terminal says `the end of the transmission is not confirmed`: look at the second
 receiver or the meter each time. If the radio does show it, the check works without any change, and a radio that
 still shows its key is cut.
 
@@ -142,8 +168,8 @@ If whoever starts the player already has real-time priority and the cutoff canno
 it never runs above its cutoff.
 
 The cutoff starts the cut command with a real `fork()`, so that a start that hangs does not freeze the cutoff too. Python 3.11.2, the one
-on the Pi, did freeze. This was tested with a locked file on cloud computers, not with a hung SD card and not on a Pi. That the priorities and the
-locked memory help on a Pi is unproven too. With locked memory and real-time priority, 50 starts of an empty command took 3.0 ms each to its end, 3.4 ms at most, on a cloud
+on the Pi, did freeze. This was tested with a locked file on cloud computers, not with a hung SD card. The station's Pi grants both the priority and
+the locked memory; that they help there is unproven. With locked memory and real-time priority, 50 starts of an empty command took 3.0 ms each to its end, 3.4 ms at most, on a cloud
 arm64 computer (2.5 and 2.9 ms on x86). Before, it was about 0.8 ms. On a Pi this is not measured. `python3 tools/test_rb_tx_safety.py CutAlone` prints it. The `sudo` and `pinctrl` programs are still read
 from the SD card, so **a hung card can stop the cutoff**.
 
@@ -169,9 +195,9 @@ unkeyed first.
 
 [`tools/rb_play.service`](../tools/rb_play.service) runs the player as a service. After every end but exit code 0, systemd
 runs the cut command itself (`ExecStopPost=`), again and again until it succeeds. It also stops a run after `RuntimeMaxSec=`,
-300 s as delivered, which has to cover checking, resting and playing. **It has never run on a Pi.** It was tested with
-systemd 255 on the development computer, with a simulated radio and a stand-in for `pinctrl`: with both processes
-killed the first cut came within 0.1 s. Bookworm has systemd 252; that it does the same is unproven.
+300 s as delivered, which has to cover checking, resting and playing. On the station's Pi, with both processes killed while the
+radio was keyed, it had the reset pin low 0.1 s later. The rest of this section was tested with systemd 255 on the
+development computer, with a simulated radio and a stand-in for `pinctrl`.
 
 **When the cut command keeps failing:** the player's own cutoff, if it is alive, tries first. After 3 s
 (`TimeoutStopSec=`) systemd's command joins in. After at most 9 s more, systemd stops looking after the unit and shows it as
@@ -228,6 +254,8 @@ against the simulated radio.
 | Memory | 41 MB |
 | Recorder (`rx_record.py`) with a synthetic source: processor seconds per second | 0.016 |
 | Recorder, memory with a full 30 s buffer | 47 MB |
+| One hour, while the SDRplay recorded on the same Pi: underruns, lowest buffer | 0, 24.2 ms |
+| The same: processor seconds per second of signal, memory of the player | 0.14, 41.5 MB |
 
 To get the player's figures on another computer:
 
@@ -271,7 +299,7 @@ receives for an hour without loss, then run the self-test while the radio progra
 
 For someone who knows radio and not Python. Type each command exactly as it stands, on the Pi, as the user who will run the player.
 **Do the steps in order. If what you see is not what "Look for" says, do what "If not" says and go no further.**
-Of all this, only the cut command of step 1 has been tried on the real radio, while it received. 10 MHz stands for the test frequency; use the same one in all steps.
+Steps 1 to 6 have been done once on the station's radio: [results](#results-on-the-real-radio). Do them again on any other. 10 MHz stands for the test frequency; use the same one in all steps.
 
 ### At the bench
 
@@ -407,9 +435,9 @@ Hand on the power switch. In A:
 About 2 s later the radio keys for about 5 s.
 
 - Look for on the second receiver: one steady carrier, 1000 Hz **above** 10 MHz (a 1000 Hz tone in upper sideband), without breaks, that ends after
-  about 5 s. **Write down its level, and the power on the meter.** Nobody has measured yet what to expect; every later step is compared with this one.
+  about 5 s. **Write down its level, and the power on the meter.** Nobody has measured the power yet; every later step is compared with this one.
 - Look for in A: `"result": "ok"`, `"real_time_priority": "yes"`, `"memory_locked": "yes"`, `"underruns": 0`, and `exit code 0`.
-  The line `the end of the transmission is not confirmed` is normal until step 3 shows more: look at the second receiver.
+  The line `the end of the transmission is not confirmed` is normal on the station's radio, which does not show its key: look at the second receiver.
 - If the carrier does not end: switch off.
 - If the level is more than the load or the meter should get, or the tone is **below** 10 MHz: stop here.
 - If the exit code is not 0: read the last line in A. With exit code 5, do the restart. Then stop here.
@@ -430,7 +458,7 @@ In A:
 - Look for in A: `exit code 0`. Write down `key_reported_packets` and `unkey_confirmed`.
 - `key_reported_packets` above 0 and `unkey_confirmed` `true`: this radio shows its key. From now on `not confirmed` is a warning to take seriously.
 - `key_reported_packets` 0 and `unkey_confirmed` `false`: it does not. The player will always say `not confirmed`, and only the second
-  receiver tells. This is no reason to stop.
+  receiver tells. This is no reason to stop. The station's radio is of this kind.
 - If the exit code is not 0: stop here.
 
 ### Step 4. Kill the player while it is keyed

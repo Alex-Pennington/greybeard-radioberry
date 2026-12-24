@@ -1,0 +1,118 @@
+# The 99-mode bench test without a radio (docs/BENCH_99.md): makes the signal set, sends it through a calculated cable and
+# receiver, records, cuts and decodes it, and rehearses the runner. Synthetic signals only. Modem programs run here, never on Saga.
+name: bench-99
+on:
+  workflow_dispatch:
+  push:
+    paths: ["tools/**", "docs/BENCH_99.md", ".github/workflows/bench-99.yml"]
+concurrency:
+  group: bench-99-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CLUSTER: 19fd35c8f00a3be7ee7ef8d773c66b6ce8e73d20          # greybeard-pi-cluster: modes, decoder, cut.py. It pins the modem
+  DECODE: cluster/workloads/mars-suite/recording-decode
+jobs:
+  bundle:
+    strategy:
+      matrix:
+        include:
+          - {arch: x86, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: bundle.zip
+          key: bench-bundle-${{ matrix.arch }}-${{ env.CLUSTER }}
+      - uses: actions/checkout@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with: {repository: Alex-Pennington/greybeard-pi-cluster, ref: "${{ env.CLUSTER }}", path: cluster}
+      - name: Build the pinned modem and the decoder around it
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: OUT="$PWD" bash $DECODE/build.sh bundle
+      - run: sha256sum bundle.zip
+      - uses: actions/upload-artifact@v4
+        with: {name: "bundle-${{ matrix.arch }}", path: bundle.zip, retention-days: 90}
+
+  set:
+    needs: bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: bundle-x86}
+      - name: One file per mode
+        run: |
+          python3 -m zipfile -e bundle.zip bundle && chmod -R u+x bundle/build
+          docker run --rm -v "$PWD:/w" -w /w python:3.12-slim-bookworm python3 -I tools/bench_set.py bundle bench-99-signals
+          sudo chown -R "$USER" bench-99-signals
+          sudo apt-get install -y -q python3-numpy > /dev/null
+      - name: The player accepts every file, and the length of the run
+        run: |
+          python3 tools/bench_run.py bench-99-signals --plan
+          python3 tools/rb_play.py --check --peak 0.1 bench-99-signals/*.wav | tee check.txt | wc -l
+          python3 -c "import json;r=[json.loads(l) for l in open('check.txt')];print('largest loss in the player filter', max((x['passband_loss_db'],x['file']) for x in r));
+          print('peak to mean, dB', sorted({round(20*__import__('math').log10(x['file_peak']/x['file_rms']),1) for x in r}))"
+          sha256sum bench-99-signals/manifest.json
+      - uses: actions/upload-artifact@v4
+        with: {name: bench-99-signals, path: bench-99-signals, retention-days: 90}
+
+  end-to-end:
+    needs: set
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x86, runner: ubuntu-24.04, image: "python:3.12-slim-bookworm"}
+          - {arch: arm64, runner: ubuntu-24.04-arm, image: "python:3.13-slim-trixie"}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {repository: Alex-Pennington/greybeard-pi-cluster, ref: "${{ env.CLUSTER }}", path: cluster}
+      - uses: actions/download-artifact@v4
+        with: {name: "bundle-${{ matrix.arch }}"}
+      - uses: actions/download-artifact@v4
+        with: {name: bench-99-signals, path: set}
+      - run: |
+          python3 -m zipfile -e bundle.zip bundle && chmod -R u+x bundle/build
+          sudo apt-get install -y -q python3-numpy > /dev/null
+      - name: Rehearse the runner in real time, with systemd's timer, one mode of each receiver
+        run: |
+          python3 tools/bench_run.py set --rehearse --dummy-load-confirmed --tx-freq 10000000 --out-dir reh --modes 600S,C3200S,D3S
+          cat reh/*/player.log
+          python3 $DECODE/tools/cut.py "$(ls reh/*/rx-*-00000.wav | sed 's/-00000.wav//')" cut-reh --schedule reh/*/sent.jsonl
+          python3 tools/bench_sim.py levels "$(ls reh/*/rx-*-00000.wav | sed 's/-00000.wav//')" reh/*/sent.jsonl
+          docker run --rm -v "$PWD:/w" -w /w ${{ matrix.image }} python3 -I tools/bench_decode.py bundle set cut-reh/segments out-reh --need 3
+      - name: All modes at 40 dB, level falling by 6 dB, 20 Hz and 50 ppm off, schedule wrong by 1.5 s
+        run: |
+          python3 tools/bench_sim.py run set sim
+          python3 $DECODE/tools/cut.py "$(ls sim/rx-*-00000.wav | sed 's/-00000.wav//')" cut-sim --schedule sim/sent.jsonl
+          python3 tools/bench_sim.py levels "$(ls sim/rx-*-00000.wav | sed 's/-00000.wav//')" sim/sent.jsonl | sed -n '1p;50p;$p'
+          docker run --rm -v "$PWD:/w" -w /w ${{ matrix.image }} python3 -I tools/bench_decode.py bundle set cut-sim/segments out-sim --need 99
+
+  sweep:
+    needs: set
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: bundle-x86}
+      - uses: actions/download-artifact@v4
+        with: {name: bench-99-signals, path: set}
+      - run: |
+          python3 -m zipfile -e bundle.zip bundle && chmod -R u+x bundle/build
+          sudo apt-get install -y -q python3-numpy > /dev/null
+          python3 tools/bench_sim.py sweep set seg --shard ${{ matrix.shard }}/8
+          docker run --rm -v "$PWD:/w" -w /w python:3.12-slim-bookworm python3 -I tools/bench_decode.py bundle set seg out --sweep
