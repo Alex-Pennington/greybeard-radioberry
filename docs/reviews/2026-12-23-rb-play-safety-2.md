@@ -3,6 +3,10 @@
 Reviewed: pull request #19, branch `claude/radioberry-tx-safety-fixes-uquih3` at `95ca3eb`. Nothing was fixed here.
 The [first review](2026-12-23-rb-play-safety.md) found 18 faults; this one checks the fixes and looks for new faults.
 
+**Afterwards the 14 findings were fixed**, and the retries under systemd; see [RB_PLAY.md](../RB_PLAY.md). The text below is about the
+programs as they were. Testing the unit with a real systemd then showed a fault that this review missed: its own cut
+command never ran, because the options file that it had to read again was already deleted. That is fixed too.
+
 The use it is judged for: a Raspberry Pi 4 with a Radioberry on a dummy load, no amplifier, someone at the power switch, at
 most 60 s keyed per command.
 

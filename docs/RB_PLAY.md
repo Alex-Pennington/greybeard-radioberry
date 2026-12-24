@@ -8,8 +8,9 @@ simulated radio copies what [the notes](RB_PLAY_NOTES.md) found in the upstream 
 `docs/RB_PLAY_NOTES.md`, from reading only; nothing in them was run). The notes cover gateware 73.3; the board reports 73.4. So whatever
 rests on them is unproven on this board.
 
-A [safety review](reviews/2026-12-23-rb-play-safety.md) found 18 faults. They are fixed here as far as a program can fix
-them. What is left is under [What the cutoff cannot do](#what-the-cutoff-cannot-do).
+A [first safety review](reviews/2026-12-23-rb-play-safety.md) found 18 faults and a [second one](reviews/2026-12-23-rb-play-safety-2.md)
+14. They are fixed here as far as a program can fix them. What is left is under
+[What the cutoff cannot do](#what-the-cutoff-cannot-do).
 
 ## Use
 
@@ -29,12 +30,12 @@ an unkeyed receive session, keys, plays, unkeys and writes a log. It stops at th
 | `--max-key-seconds` | Refuses a file that could stay keyed longer. That is its length, plus 0.1 %, plus about 3.3 s: the latest moment at which the cutoff acts. Default 60, at most 3700 |
 | `--max-total-seconds` | The same limit for all files of one command together. Default: the value of `--max-key-seconds`; at most 3700 |
 | `--external-cutoff-confirmed` | Required above 60 s of key time in all. [What it promises](#an-external-cutoff) |
-| `--restarted-after-cut` | Required once after the cutoff has fired: the driver and the radio program were restarted |
+| `--restarted-after-cut` | Required once after the cutoff has fired: the driver and the radio program were restarted. It says which cut it cleared. Do not leave it in a command that you repeat |
 | `--max-underruns` | Stops at the next gap in the signal after this many. Default 3; 0 stops at the first |
 | `--duty` | Largest keyed share of the time. Default 0.5, at most 0.9. At 0.5, one hour keyed is followed by one hour of rest |
 | `--log-dir` | Where the logs go. Default: the current directory |
 | `--state` | File that keeps the rest period between runs. Default `~/.rb_play_rest.json` |
-| `--cut-command` | What the cutoff runs. Default: the FPGA reset of `rb_tx_load.py`. Any other command gives a warning and is in the log |
+| `--cut-command` | What the cutoff runs. Default: the FPGA reset of `rb_tx_load.py`. Any other command gives a warning and is in the log. Both programs refuse to key if it is not found or would need a password |
 
 Exit codes: 0 done, 1 interrupted, 2 refused or a radio or file error, 3 key input active, 4 packet refused,
 5 the cutoff fired or failed, 6 one or more underruns. **After exit code 5 read the message**: it says whether the radio may still be keyed.
@@ -93,15 +94,17 @@ this is unproven.
 - The player unkeys if it is still keyed about 1 s after the planned end.
 - **Cutoff:** a separate process resets the FPGA if the player dies, stalls for 0.5 s, cannot confirm that
   the radio still answered while unkeying, or is keyed about 3 s past the end planned from the file's
-  length. For one hour both limits get 3.6 s more. If the cutoff process dies or is paused, the player unkeys.
+  length. For one hour both limits get 3.6 s more. If the cutoff process dies, is paused or starts to cut, the player
+  unkeys. The process is called `rb_cutoff`, so ending the player by its name spares it.
 - The rest period also holds between runs and after a killed player. After a restart of the Pi it counts
   from the start. Deleting the state file ends it.
 
 ### When the cutoff fires
 
 It repeats the cut command until one try succeeds, with 2 s for each try. **It never gives up**, also after the player has
-ended. Until then the radio cannot be used by another tool, and each failed try is shown on the terminal and
-written to `rb_play_<UTC>.json.cutoff.log` (`rb_tx_load.py`: `OUT.cutoff.log`). When you read
+ended. It tries first and reports then; a blocked terminal or a hung SD card does not delay a try. At most 5 tries may hang
+at the same time: then it waits until one of them ends, and goes on warning every 2.5 s. Until a try
+succeeds the radio cannot be used by another tool, and each failed try is shown on the terminal and written to `rb_play_<UTC>.json.cutoff.log` (`rb_tx_load.py`: `OUT.cutoff.log`). When you read
 `THE CUT COMMAND FAILED`, **switch off the radio's power**.
 
 The log keeps two facts apart, because a command that succeeded does not prove that the radio stopped:
@@ -109,34 +112,29 @@ The log keeps two facts apart, because a command that succeeded does not prove t
 | In the log | Meaning |
 |---|---|
 | `cut_command_succeeded` | `true` or `false`; `null` if no cut was needed. `cutoff` is `fired` only if it is `true` |
-| `samples_after_cut` | `stopped`, `constant` or `STILL ARRIVING`. The last one means that the radio may still be keyed |
+| `samples_after_cut` | `stopped` or `constant`: the cut worked. `STILL ARRIVING`: the radio may still be keyed. `had stopped before the cut`: this shows nothing about the cut, so the radio may still be keyed |
 
 If the player itself was killed, nobody looks at the samples; the cutoff's log only tells about the command.
 
 **After a cut** the player and `rb_tx_load.py` refuse to key. Restart the driver and the radio program, then add
 `--restarted-after-cut` once. The radio program does not resend registers it believes are set, the drive included
 (the notes), so without the restart the next power is unknown. The mark is `/dev/shm/rb_cut.1024`; a restart of the
-Pi clears it. A cut command run by hand leaves no mark.
+Pi clears it, so after that the option is not needed. A cut command run by hand leaves no mark.
 
 ### Was it really unkeyed?
 
 `unkey_confirmed` in the log is `true` only if the radio showed its key state in the packets it sent while keyed, and
 then no longer. **Nobody has seen yet whether the real radio shows it.** If it does not, the log says
 `false`, with the reason in `unkey_reason`, and the exit code can still be 0: then the player knows only that samples
-still arrived while it unkeyed. If the radio does show it, the check works without any change, and a radio that
+still arrived while it unkeyed. The terminal then says `the end of the transmission is not confirmed`: look at the second
+receiver or the meter each time. If the radio does show it, the check works without any change, and a radio that
 still shows its key is cut.
 
 ### Priority and memory
 
 The player asks for real-time priority 10 for itself and 20 for the cutoff, and locks the memory that both use.
 If the system does not allow it, it says so before key-up, and in the log (`real_time_priority`, `memory_locked`), and
-plays on at normal priority. To allow it for the user `radio`, make `/etc/security/limits.d/radioberry.conf` as root and
-log in again:
-
-```
-radio - rtprio 20
-radio - memlock unlimited
-```
+plays on at normal priority. To allow it, see [Prepare](#prepare), step P5.
 
 Tested only on the development computer. On a Pi it is unproven. The `sudo` and `pinctrl` programs are still read
 from the SD card, so **a hung card can stop the cutoff**.
@@ -162,19 +160,26 @@ unkeyed first.
 ### The systemd unit
 
 [`tools/rb_play.service`](../tools/rb_play.service) runs the player as a service. After every end but exit code 0, systemd
-runs the cut command itself (`ExecStopPost=`), again and again for up to 15 s. It also stops a run after `RuntimeMaxSec=`,
-300 s as delivered, which has to cover checking, resting and playing. **It has never run on a Pi.** Its cut command
-was tested with a stand-in for `pinctrl`.
+runs the cut command itself (`ExecStopPost=`), again and again until it succeeds. It also stops a run after `RuntimeMaxSec=`,
+300 s as delivered, which has to cover checking, resting and playing. **It has never run on a Pi.** It was tested with
+systemd 255 on the development computer, with a simulated radio and a stand-in for `pinctrl`: with both processes
+killed the first cut came within 0.1 s. Bookworm has systemd 252; that it does the same is unproven.
 
-Change the user and the folder in the file, copy it to `/etc/systemd/system/` and run `systemctl daemon-reload`. For each run:
+**When the cut command keeps failing:** the player's own cutoff, if it is alive, tries first. After 3 s
+(`TimeoutStopSec=`) systemd's command joins in. After at most 9 s more, systemd stops looking after the unit and shows it as
+`failed`, but both go on trying, without limit, until a try succeeds or the Pi is restarted. Neither systemd nor anything else starts
+them again if they are killed. So when `journalctl -u rb_play` says `THE CUT COMMAND FAILED`, do not wait: **switch off
+the radio's power**. systemd's command has no more than one try at a time.
+
+To install it, see [step 5](#step-5-kill-both-processes-at-once). For each run:
 
 ```
-echo 'RB_PLAY_ARGS=--dummy-load-confirmed --tx-freq 10000000 --peak 0.1 --log-dir /home/radio /home/radio/FILE' | sudo tee /run/rb_play.env
-sudo systemctl start rb_play; journalctl -fu rb_play
+echo "RB_PLAY_ARGS=--dummy-load-confirmed --tx-freq 10000000 --drive 0 --peak 0.1 --log-dir $HOME/radio-test $HOME/radio-test/tone_5s.wav" | sudo tee /run/rb_play.env
+sudo systemctl start rb_play; sudo journalctl -fu rb_play
 ```
 
 The options are deleted at the start, so each run has to be confirmed again. The FPGA is also reset after a refused file
-or a `systemctl stop`; that is on purpose, and needs a restart of the driver each time.
+or a `systemctl stop`; that is on purpose, and needs a restart of the Pi each time.
 
 ### An external cutoff
 
@@ -241,31 +246,264 @@ program together must stay below 59 ms for a whole hour. To find out, first see 
 receives for an hour without loss, then run the self-test while the radio program is also running. Look for
 `cpu_seconds_per_second` below 0.5, no underruns, and a longest pause of 50 ms or more.
 
-## First steps on the real radio, in order
+## First steps on the real radio
 
-Stop at the first step that does not pass. Dummy load on RF-OUT, nothing on RF-IN, **no amplifier**, and someone at the bench
-with the power switch in reach. The load and the meter must take 20 dB more than expected.
+For someone who knows radio and not Python. Type each command exactly as it stands, on the Pi, as the user who will run the player.
+**Do the steps in order. If what you see is not what "Look for" says, do what "If not" says and go no further.**
+None of this has been done on a real radio yet. 10 MHz stands for the test frequency; use the same one in all steps.
 
-Prepare: stop anything else that uses the radio (`tools/ale/run_ale.sh stop`). Run `tools/rb_play_selftest.py` and the tests on
-the Pi and keep the results. Start the driver and the radio program. Run `tools/rb_rx.py` for 60 s: no gaps,
-`measured_rate` near 48000.
+### At the bench
 
-1. **The cut command, by hand, while only receiving:** `sudo -n pinctrl set 27 op dl` while `rb_rx.py` runs. The
-   samples must stop or turn constant. If they go on changing, `samples_after_cut` cannot be used: stop here. Time the
-   command: it has to end well within 2 s. Then restart the driver and the radio program.
-2. **First key-up:** a 5 s file with a 1000 Hz tone, first with `--check`, then with `--drive 0 --peak 0.1`. On a second
-   receiver the tone is 1000 Hz **above** the set frequency, starts at the expected level and stops at the end. It may
-   be 20 dB too strong. The log must say `real_time_priority: yes` and `memory_locked: yes`.
-3. **Does the radio show its key?** `tools/rb_tx_load.py` for 1 s. Read `key_reported_packets` and `unkey_confirmed`. If
-   packets are reported and it says `true`, unkeying can be confirmed from now on. If not, it stays `false`.
-4. **Kill the player while keyed:** a 50 s file, then `kill -9`. On the second receiver the carrier must end within
-   about a second. Time it. Read the `.cutoff.log`. Restart the driver and the radio program and add
-   `--restarted-after-cut`. Do the same with `kill -STOP`.
-5. The same through the systemd unit, killing both processes at once: `systemctl kill -s KILL rb_play`. The carrier must
-   end, and `journalctl -u rb_play` must say that the cut command succeeded.
-6. 50 s to the end, with exit code 0. Record it on the second receiver and look for breaks: the player's counts are only
-   calculated.
-7. **Only with an external cutoff, built and seen to work:** 10 minutes, then one hour, with `--external-cutoff-confirmed`.
-   Watch the temperature of the radio and the load.
-8. An amplifier is not covered: `--dummy-load-confirmed` rules it out. It needs its own review, low-pass filters and a load
-   rated for the power at this duty.
+- A 50 ohm dummy load on RF-OUT. **No antenna, no amplifier.** Nothing on RF-IN.
+- The load and the meter must take 100 times (20 dB) the power you expect.
+- A second receiver, with an S-meter or a waterfall, that hears the load. Set it to 10 MHz upper sideband.
+- One person at the power switch from step 2 on. **It must cut the power of the Pi and the radio together.** Whenever the
+  second receiver hears a carrier that should not be there: switch off. Do not type anything first.
+- Two terminals on the Pi, both logged in. They are called A and B here.
+
+### Prepare
+
+**P1. The programs are there and new enough.** In A:
+
+```
+cd ~ && ls -l ~/tools/rb_play.py ~/tools/rb_play_tones.py ~/tools/rb_rx.py ~/tools/rb_tx_load.py
+```
+
+- Look for: four lines, each beginning with `-rwx`.
+- If not: the tools on this Pi are older than this page, or incomplete. Copy the whole `tools` folder again and start over.
+
+**P2. The ALE scan is off, and the radio program is on.** It shares the radio. In A:
+
+```
+systemctl is-active rb-ale-scan rb-ale-engine rb-driver rb-host
+```
+
+- Look for: `inactive`, `inactive`, `active`, `active`, in this order.
+- If one of the first two is not `inactive`: `sudo systemctl disable --now rb-ale-scan rb-ale-engine`, then look again.
+- If one of the last two is not `active`: `sudo systemctl start rb-driver rb-host`, then look again. Still not: stop here;
+  `sudo journalctl -u rb-driver -u rb-host -n 30 --no-pager` shows why.
+
+**P3. The test files.** In A:
+
+```
+~/tools/rb_play_tones.py ~/radio-test
+~/tools/rb_play.py --check ~/radio-test/tone_5s.wav ~/radio-test/tone_50s.wav
+```
+
+- Look for: the names of two files, then two lines that begin with `{"file": "tone_5s.wav"` and `{"file": "tone_50s.wav"`,
+  both with `"file_peak": 0.5`. This uses no radio.
+- If not: stop here and keep the message.
+
+**P4. The programs work on this Pi, against a simulated radio.** Nothing is transmitted. In A:
+
+```
+~/tools/rb_play_selftest.py | tee ~/radio-test/selftest.json
+python3 -m unittest discover -s ~/tools 2>&1 | tail -n 30 | tee ~/radio-test/tests.txt
+```
+
+- Look for: after about a minute, one line with `"underruns": 0` twice and `"longest_pause_survived_ms"` of 50 or more. Then,
+  after 10 minutes on a fast computer and longer on a Pi, `OK` in the last line; `skipped` beside it is all right.
+- If not: do not key. Keep both files in `~/radio-test`; someone who knows the program has to look at them.
+
+**P5. Priority for the player.** So that a busy Pi does not hold up the cutoff. In A:
+
+```
+printf '%s - rtprio 20\n%s - memlock unlimited\n' "$USER" "$USER" | sudo tee /etc/security/limits.d/radioberry.conf
+```
+
+Then log out of both terminals, log in again, and in **both**:
+
+```
+ulimit -r; ulimit -l
+```
+
+- Look for: `20` and `unlimited`.
+- If not: log out and in once more. Still not: stop here.
+
+**P6. The radio receives.** In A:
+
+```
+~/tools/rb_rx.py --freq 10000000 --seconds 60 --out ~/radio-test/rx.iq
+```
+
+- Look for: after a minute, one line with `"sequence_gaps": 0`, `"measured_rate"` between 47900 and 48100, `"samples_at_end":
+  "changing"` and `"result": "ok"`.
+- If it says `the radio is in use`: another program or an old cutoff has it. `pgrep -af 'rb_|ale'` shows which. Go back to P2.
+- If it says `no radio answered` or `the samples were constant`: do [the restart](#the-restart) once and try again. Still
+  not: stop here.
+
+### The restart
+
+After every cut the radio has lost its program. Unloading the driver by hand does not bring it back, so restart the Pi:
+
+```
+sudo reboot
+```
+
+Wait a minute, log in to A and B again, then do **P2** and **P6** again (`--seconds 10` is enough). **Do not leave out P6:** the
+first session after a restart can transmit 20 dB too strong, and P6 makes sure that the first one only receives.
+
+### Step 1. The cut command by hand, while only receiving
+
+This shows that the cutoff can cut. Nothing is transmitted. In A:
+
+```
+~/tools/rb_rx.py --freq 10000000 --seconds 40 --out ~/radio-test/step1.iq
+```
+
+It prints nothing yet. Within 10 seconds, in B:
+
+```
+sudo -K; time sudo -n pinctrl set 27 op dl; command -v pinctrl
+```
+
+- Look for in B: no error, `real` below `0m1.000s`, and `/usr/bin/pinctrl`.
+- Look for in A: **either** `rb_rx: no samples for 3 s`, **or**, when the 40 s are over, `rb_rx: the samples were constant for the
+  last ... s`, with about the time since you typed the command in B.
+- If B says `a password is required`: the cutoff cannot work. On this Pi `sudo` should ask for none. Where it does, allow this one command,
+  look for `parsed OK`, and do step 1 again:
+  ```
+  echo "$USER ALL=(root) NOPASSWD: /usr/bin/pinctrl set 27 op dl" | sudo tee /etc/sudoers.d/radioberry
+  sudo chmod 440 /etc/sudoers.d/radioberry; sudo visudo -c
+  ```
+- If A says `"samples_at_end": "changing"`: **the cut command does not stop this radio. Do not key it.** Stop here.
+- If `real` is 1 s or more: do the restart and step 1 once more. Still so: stop here.
+
+Then do [the restart](#the-restart).
+
+### Step 2. First key-up: 5 seconds
+
+Hand on the power switch. In A:
+
+```
+~/tools/rb_play.py --dummy-load-confirmed --tx-freq 10000000 --drive 0 --peak 0.1 --log-dir ~/radio-test ~/radio-test/tone_5s.wav; echo "exit code $?"
+```
+
+About 2 s later the radio keys for about 5 s.
+
+- Look for on the second receiver: one steady carrier, 1000 Hz **above** 10 MHz (a 1000 Hz tone in upper sideband), without breaks, that ends after
+  about 5 s. **Write down its level, and the power on the meter.** Nobody has measured yet what to expect; every later step is compared with this one.
+- Look for in A: `"result": "ok"`, `"real_time_priority": "yes"`, `"memory_locked": "yes"`, `"underruns": 0`, and `exit code 0`.
+  The line `the end of the transmission is not confirmed` is normal until step 3 shows more: look at the second receiver.
+- If the carrier does not end: switch off.
+- If the level is more than the load or the meter should get, or the tone is **below** 10 MHz: stop here.
+- If the exit code is not 0: read the last line in A. With exit code 5, do the restart. Then stop here.
+- If priority or memory say `NO`: go back to P5.
+
+After each run the player makes you rest: `resting ... s (duty limit)`. Wait; it goes on by itself.
+
+### Step 3. Does the radio show its key?
+
+In A:
+
+```
+~/tools/rb_tx_load.py --dummy-load-confirmed --tx-freq 10000000 --rx-freq 9999000 --drive 0 --amp 0.1 --key 1 --out ~/radio-test/key.iq; echo "exit code $?"
+```
+
+- Look for on the second receiver: 1 s of carrier **on** 10 MHz itself, at the level of step 2. In upper sideband that is
+  no tone; tune 1 kHz lower to hear it.
+- Look for in A: `exit code 0`. Write down `key_reported_packets` and `unkey_confirmed`.
+- `key_reported_packets` above 0 and `unkey_confirmed` `true`: this radio shows its key. From now on `not confirmed` is a warning to take seriously.
+- `key_reported_packets` 0 and `unkey_confirmed` `false`: it does not. The player will always say `not confirmed`, and only the second
+  receiver tells. This is no reason to stop.
+- If the exit code is not 0: stop here.
+
+### Step 4. Kill the player while it is keyed
+
+This is the test of the cutoff itself. Hand on the power switch. In A:
+
+```
+~/tools/rb_play.py --dummy-load-confirmed --tx-freq 10000000 --drive 0 --peak 0.1 --log-dir ~/radio-test ~/radio-test/tone_50s.wav
+```
+
+When the second receiver has heard the carrier for 5 seconds, first look, in B:
+
+```
+pgrep -af rb_play.py; pgrep -a rb_cutoff
+```
+
+- Look for: one line with `rb_play.py`, and one line with a number and `rb_cutoff`.
+- If not: press Ctrl-C in A and stop here.
+
+Then kill the player, in B, with a stopwatch:
+
+```
+pkill -9 -f rb_play.py
+```
+
+**Type exactly this. Do not use** `killall`, `pkill rb` or a kill with the number of `rb_cutoff`: they can end the cutoff
+too, and then nothing unkeys the radio.
+
+- Look for: **the carrier ends within about one second.** Then in A: `cutting: resetting the FPGA` and `the cut command
+  succeeded, try 1`.
+- If the carrier is still there after 3 seconds, or A says `THE CUT COMMAND FAILED`: switch off. Stop here.
+
+Look at the cutoff's log too, in B. It has the same two lines:
+
+```
+cat "$(ls -t ~/radio-test/*.cutoff.log | head -n 1)"
+```
+
+Do [the restart](#the-restart). Then do step 4 once more with a player that hangs instead of one that is dead. Start it in A as above, look with the
+two `pgrep`, and then in B:
+
+```
+pkill -STOP -f rb_play.py
+```
+
+- Look for: the same as before. The player stays in memory, stopped; the restart clears it away.
+
+Do [the restart](#the-restart).
+
+### Step 5. Kill both processes at once
+
+With both dead only systemd is left to cut. Install the unit, in A:
+
+```
+sed -e "s|/opt/greybeard-radioberry/tools|$HOME/tools|" -e "s/^User=radio$/User=$USER/" -e "s/chown radio /chown $USER /" ~/tools/rb_play.service | sudo tee /etc/systemd/system/rb_play.service | grep -E '^User|^ExecStart='
+sudo systemctl daemon-reload
+```
+
+- Look for: `User=` with your user name, and `ExecStart=` with your own `tools` folder.
+
+Hand on the power switch. Start it, in A:
+
+```
+echo "RB_PLAY_ARGS=--dummy-load-confirmed --tx-freq 10000000 --drive 0 --peak 0.1 --log-dir $HOME/radio-test $HOME/radio-test/tone_50s.wav" | sudo tee /run/rb_play.env
+sudo systemctl start rb_play; sudo journalctl -fu rb_play
+```
+
+When the second receiver has heard the carrier for 5 seconds, in B:
+
+```
+sudo systemctl kill -s KILL rb_play
+```
+
+- Look for: the carrier ends within about 4 seconds, and A shows `the cut command succeeded`. Ctrl-C ends the display in A.
+- If the carrier is still there after 6 seconds, or A says `THE CUT COMMAND FAILED`: switch off. Stop here.
+
+Do [the restart](#the-restart).
+
+### Step 6. 50 seconds to the end
+
+Record the second receiver if you can. In A:
+
+```
+~/tools/rb_play.py --dummy-load-confirmed --tx-freq 10000000 --drive 0 --peak 0.1 --log-dir ~/radio-test ~/radio-test/tone_50s.wav; echo "exit code $?"
+```
+
+- Look for on the second receiver: 50 s of steady carrier at the level of step 2, without a break, and then silence.
+- Look for in A: `"result": "ok"`, `"underruns": 0`, `"sequence_gaps": 0`, `exit code 0`.
+- If you hear breaks and A counts none: the player's counts are only calculated, and wrong here. Stop, and keep the recording.
+- With exit code 6 the Pi was too slow or too busy. Stop here, and keep the log.
+
+Keep the whole folder `~/radio-test`. It holds the result of every step.
+
+### Step 7. Longer than 60 seconds: not yet
+
+**Only with an [external cutoff](#an-external-cutoff) that is built and was seen to work.** Then 10 minutes, then one hour, with
+`--external-cutoff-confirmed`. Watch the temperature of the radio and the load. There is no command here on purpose.
+
+### Step 8. An amplifier: not covered
+
+`--dummy-load-confirmed` rules it out. It needs its own review, low-pass filters and a load rated for the power at this duty.
