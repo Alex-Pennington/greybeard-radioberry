@@ -84,8 +84,7 @@ def run(a, rows):
             change = 3 - 6 * i / max(1, len(rows) - 1)
             z = channel(sent(row)) * middle * 10 ** (change / 20)
             wrong = 1.5 * (-1) ** i                      # the schedule may be 2 s off
-            f.write(json.dumps(dict(start=at / FS + bench_run.FILE_AT_S + wrong, length_s=row["length_s"], receiver=row["receiver"],
-                                    mode=row["tool_mode"], seed=row["seed"], bytes=row["bytes"])) + "\n")
+            f.write(bench_run.schedule_line(row, at / FS + bench_run.FILE_AT_S + wrong))
             emit(z)
             emit(np.zeros(int(bench_run.pause(row, 10, 0.5) * FS)))
     recorder.stdin.close()

@@ -4,9 +4,10 @@
 or 192 kHz and writes it to stdout, with every loss reported at its place. `rx_record.py --source sdrplay` starts
 it and records. **Receive only.**
 
-> **Tested against a fake SDRplay library and synthetic signals only.** It has never been built with the real
-> header, and has not run with an SDRplay receiver or on a Raspberry Pi. The API part was written from memory;
-> the station's own SDRplay code was not read here. The input names, hardware numbers and LNA limits of the RSP2, RSPdx and RSPdxR2
+> **It has run with one RSP2 on the station's Pi 4**, 2026-12-24: 3,660 s of I/Q and audio while the player sent to a simulated radio
+> on the same Pi, with 0 gaps, 0 overloads, 0 clipped samples, 7 files and 2.8 ppm of clock drift. It also heard the Radioberry's test
+> tones leak from a dummy load ([results](RB_PLAY.md#results-on-the-real-radio)). Everything else here was tested against a fake SDRplay library
+> and synthetic signals. The API part was written from memory. The input names, hardware numbers and LNA limits of the RSP2, RSPdx and RSPdxR2
 > were compared with it by the project's coordinator. What must be checked first is under
 > [What is unproven](#what-is-unproven) and [First steps](#first-steps-on-the-real-receiver).
 
@@ -17,7 +18,8 @@ It is for HF: `--freq` is 1 kHz to 50 MHz.
 The SDRplay API is proprietary. It is not in this repository, and no script here downloads it or accepts its licence.
 
 1. Download the API version 3 for Linux from the maker's site, read the licence, and install it yourself. It brings the
-   header `sdrplay_api.h`, the library `libsdrplay_api` and a service.
+   header `sdrplay_api.h`, the library `libsdrplay_api` and a service. **The operator must accept the licence, by hand, at a terminal.** The
+   installer cannot be driven through a pipe: its licence viewer reads all the input, and nothing is left for the questions after it.
 2. Check the service: `systemctl status sdrplay`. Start it if needed: `sudo systemctl start sdrplay`.
 3. Build: `make -C tools/sdrplay`. This needs `make` and a C compiler. Without an installed API it stops with a message.
    If the API is not in `/usr/local`: `make -C tools/sdrplay SDRPLAY_INC=/x/include SDRPLAY_LIB=/x/lib`.
@@ -265,21 +267,25 @@ instructions unless told to. Before buying, run the benchmark on the smaller Pi,
 
 ## What is unproven
 
-The compiler finds wrong names, types and fields. It cannot find these, all from memory:
+The hour on the RSP2 had no gap. So `firstSampleNum` counts input samples one by one at zero IF without decimation, also past the
+wrap of its 32 bits after 34 minutes. The Radioberry's tone came out above the set frequency, where it was sent, so the spectrum is not mirrored.
+The API accepted the sample rate and filter used in that run; the result does not say which output rate it was.
 
-- `firstSampleNum` counts input samples one by one at zero IF without decimation, over 32 bits. If not, **every packet gives a gap**.
+The compiler finds wrong names, types and fields. It cannot find these, all from memory and not shown by that run:
+
 - The first callback has `reset` set; later ones only after a real reset.
 - `Rsp2_AMPORT_1` is the Hi-Z input.
 - IF gain reduction of 20 to 59 dB.
-- 2112000 and 2304000 samples/s with 200 and 300 kHz filters are accepted at zero IF.
+- 2112000 and 2304000 samples/s with 200 and 300 kHz filters are both accepted at zero IF.
 - Overload messages must be answered, and may be answered from another thread. Event callbacks do not overlap each other.
 - `Uninit` may answer "stop pending" and must then be called again.
-- The spectrum is not mirrored. If the audio is missing or upside down, try `--mirrored yes`.
+- Everything here for the RSPdx, the RSPdxR2 and other models. If their audio is missing or upside down, try `--mirrored yes`.
 - The service recovers if the program is killed. If the receiver is not found afterwards: `sudo systemctl restart sdrplay`.
 
 ## First steps on the real receiver
 
-For the operator, in this order. Write down the results; none of this has been done.
+For the operator, in this order. Write down the results. On the station's Pi 4 the API is installed, the program is built, and one hour was
+recorded without a gap (step 12). No result is written down for the other steps.
 
 1. `python3 tools/test_sdrplay.py`: all tests on the machine itself, with the fake library.
 2. `tools/sdrplay/build/iq_bench bench 48000` after `make -C tools/sdrplay bench`; also 96000 and 192000. On a Pi 4 these are the missing figures.

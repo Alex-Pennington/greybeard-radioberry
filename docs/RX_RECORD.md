@@ -4,11 +4,12 @@
 audio in the same pass. It is for on-air tests of a data modem: record now, decode later or on another
 machine. **Receive only.**
 
-> **Tested with synthetic signals and a simulated radio only.** It has not run on a Raspberry Pi, a
-> Radioberry or any other receiver. See [First steps on the real hardware](#first-steps-on-the-real-hardware).
+> **It has recorded for 3,660 s from an SDRplay RSP2 on the station's Pi 4**, 2026-12-24, I/Q and audio, while the player sent to a
+> simulated radio on the same Pi: 0 gaps, 0 overloads, 0 clipped samples, 7 files, 2.8 ppm of clock drift. With the Radioberry as its source
+> it was tested against a simulated radio only. See [First steps on the real hardware](#first-steps-on-the-real-hardware).
 
 It needs Linux, Python 3.11 or later and NumPy. Checked with Python 3.11 and NumPy 1.24, the versions of
-Raspberry Pi OS Bookworm, on a PC.
+Raspberry Pi OS Bookworm, on a PC. All tests of `tools/` also passed on the station's Pi 4.
 
 ## Use
 
@@ -361,7 +362,8 @@ To add a source of another kind, write a class like `Stdin` in `rx_record.py`; t
 
 ## First steps on the real hardware
 
-For the operator, with the Radioberry on the Pi 4. Write down the results; none of this has been done.
+For the operator, with the Radioberry on the Pi 4 as the source. Write down the results. The tests of step 1 have passed on the station's Pi;
+no result is written down for the other steps. For the SDRplay see [SDRPLAY.md](SDRPLAY.md#first-steps-on-the-real-receiver).
 
 1. Run the tests on the Pi: `python3 tools/test_rx_record.py`.
 2. Free the radio: `tools/ale/run_ale.sh stop`.

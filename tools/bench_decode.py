@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Decode a folder of segments with the recording-decode bundle and count the modes that came through exactly.
 
-    python3 -I bench_decode.py BUNDLE SEGMENTS OUT [--jobs 4] [--need 99]       segments of cut.py: one line per segment
-    python3 -I bench_decode.py BUNDLE SEGMENTS OUT --sweep                      segments of bench_sim.py sweep
+    python3 -I bench_decode.py BUNDLE SET SEGMENTS OUT [--jobs 4] [--need 99]   segments of cut.py: one line per segment
+    python3 -I bench_decode.py BUNDLE SET SEGMENTS OUT --sweep                  segments of bench_sim.py sweep
 
+SET is the signal set. Its manifest says by the seed of the data which mode a segment must have.
 Exact: every burst whole, no wrong or extra bit, end of message found. A sweep goes down from the highest ratio to the first
 failure. Exit 1 when fewer than --need modes are exact. Standard library only. docs/BENCH_99.md.
 """
@@ -21,6 +22,7 @@ sys.dont_write_bytecode = True
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("bundle", type=Path)
+    p.add_argument("set", type=Path)
     p.add_argument("segments", type=Path)
     p.add_argument("out", type=Path)
     p.add_argument("--jobs", type=int, default=4)
@@ -29,14 +31,15 @@ def main():
     a = p.parse_args()
     a.bundle, a.segments, a.out = a.bundle.resolve(), a.segments.resolve(), a.out.resolve()
     sys.path.insert(0, str(a.bundle))
-    import modes
     import record
+    signals = {r["seed"]: r for r in json.loads((a.set / "manifest.json").read_text())["signals"]}
     a.out.mkdir(parents=True)
 
     def decode(name):
-        """(station mode, exact, text)"""
-        meta = json.loads((a.segments / (name + ".json")).read_text())
-        mode = modes.station_name(meta["receiver"], meta["mode"] or "?")
+        """(mode, exact, text)"""
+        known = json.loads((a.segments / (name + ".json")).read_text())["known"]
+        sent = [signals[k["seed"]] for k in known]           # more than one only if cut.py could not part them
+        mode = ",".join(s["mode"] for s in sent)
         r = subprocess.run([sys.executable, "-I", "decode_task.py", "--segment", str(a.segments / (name + ".wav")), "--task-id", name,
                             "--out", str(a.out / (name + ".txt")), "--work-dir", str(a.out / "work" / name)],
                            cwd=a.bundle, capture_output=True, text=True, timeout=1800)
@@ -45,7 +48,7 @@ def main():
         facts = record.read((a.out / (name + ".txt")).read_text())
         c = record.counts(facts)
         found = ",".join(b["mode"] for b in facts["bursts"]) or "none"
-        right = found == meta["mode"]
+        right = found == ",".join(s["tool_mode"] for s in sent)
         return mode, right and record.exact(facts), (f"found {found}, sent {c['sent']} bits, wrong {c['wrong']}, missing {c['missing']}, "
                                                      f"extra {c['extra']}, end of message {c['eom']}")
 
@@ -72,7 +75,7 @@ def main():
         else:
             for mode, exact, text in pool.map(decode, names):
                 print(f"{'EXACT' if exact else 'NOT EXACT'}\t{mode}\t{text}", flush=True)
-                good |= {mode} if exact else set()
+                good |= set(mode.split(",")) if exact else set()
     print(f"TOTAL {len(good)} modes exact of {len(steps) if a.sweep else len(names)} {'modes' if a.sweep else 'segments'}")
     return int(len(good) < a.need)
 

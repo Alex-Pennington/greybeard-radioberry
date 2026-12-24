@@ -80,6 +80,14 @@ def read_set(folder, first=None, only=None):
     return rows
 
 
+def schedule_line(row, start):
+    """One line for cut.py. Its limits.py does not know Appendix D's ultra-short interleaver (D5U), and refuses the whole
+    schedule for it. A mode of null is allowed and treated alike; the seed still says which mode it was."""
+    mode = None if row["receiver"] == "appd" and row["tool_mode"].endswith("U") else row["tool_mode"]
+    return json.dumps(dict(start=start, length_s=row["length_s"], receiver=row["receiver"], mode=mode, seed=row["seed"],
+                           bytes=row["bytes"])) + "\n"
+
+
 def pause(row, gap, duty):
     """Seconds between two bursts: the gap for cut.py, or the player's rest if that is longer."""
     return max(gap, row["key_s"] * (1 / duty - 1))
@@ -290,10 +298,8 @@ class Run:
             start = datetime.datetime.fromisoformat(log["key_utc"]) + datetime.timedelta(seconds=FILE_AT_S)
         except (IndexError, ValueError, KeyError, TypeError) as e:
             raise Fault(f"the player gave no usable report: {e!r}") from e
-        line = dict(start=start.isoformat(), length_s=row["length_s"], receiver=row["receiver"], mode=row["tool_mode"],
-                    seed=row["seed"], bytes=row["bytes"])
         with open(self.folder / "sent.jsonl", "a") as f:
-            f.write(json.dumps(line) + "\n")
+            f.write(schedule_line(row, start.isoformat()))
             f.flush()
             os.fsync(f.fileno())
 
