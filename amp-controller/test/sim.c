@@ -35,9 +35,9 @@ int main(int c, char **v) {
 		avr_cycle_count_t goal = (avr_cycle_count_t)((now() - start) * 16000);
 		while (avr->cycle < goal) {
 			int st = avr_run(avr); if (st == cpu_Done || st == cpu_Crashed) { printf("crashed\n"); return 2; }
-			/* Relay inputs are active low: on = pin is an output and low. D2..D7, D8; bit 1 = fan stopped (D9). */
-			int pins = (avr->data[0x2A] & ~avr->data[0x2B] & 0xFC) | (avr->data[0x24] & ~avr->data[0x25] & 1) | (avr->data[0x24] & ~avr->data[0x25] & 2);
-			if (pins != last) { last = pins; printf("%.1f F=%d TR=%d BIAS=%d FANSTOP=%d\n", avr->cycle / 16000.0, (pins >> 2) & 31, pins >> 7, pins & 1, (pins >> 1) & 1); fflush(stdout); }
+			/* Driver inputs are active high: on = pin is an output and high. D2..D7, D8. */
+			int pins = (avr->data[0x2A] & avr->data[0x2B] & 0xFC) | (avr->data[0x24] & avr->data[0x25] & 1);
+			if (pins != last) { last = pins; printf("%.1f F=%d TR=%d BIAS=%d\n", avr->cycle / 16000.0, (pins >> 2) & 31, pins >> 7, pins & 1); fflush(stdout); }
 			if (qh != qt && room && avr->cycle >= next) { avr_raise_irq(U(UART_IRQ_INPUT), q[qh++ & 4095]); next = avr->cycle + 1389; }
 		}
 		unsigned char b[256]; ssize_t g = read(m, b, sizeof b); for (ssize_t i = 0; i < g; i++) q[qt++ & 4095] = b[i];

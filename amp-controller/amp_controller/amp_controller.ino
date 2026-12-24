@@ -1,10 +1,10 @@
 // Amp and filter controller for the Radioberry station. Arduino Nano, 5 V, 16 MHz.
-// It is soldered to a bought 8-relay board (12 V relays) whose inputs turn a relay ON when pulled LOW.
+// A ULN2803A or TBD62083APG driver chip sits beside it. A HIGH pin makes that chip output pull its line to ground.
 //
-//   D2..D6  IN8..IN4  filter relays 1..5
-//   D7      IN3       T/R switch key
-//   D8      IN2       amp bias, /TX
-//   D9      IN1       stops the fan. The fan is on the normally closed contact, so it runs by default.
+//   D2..D6  filter relays 1..5
+//   D7      T/R switch key
+//   D8      amp bias, /TX
+//   D9      spare, kept off
 //   D13     on-board light: steady = transmitting, blinks = fault number
 //   A0, A1  SWR bridge forward, reverse
 //   A2      heatsink thermistor, 10k NTC (B 3950) to ground, 10k to 5 V
@@ -20,8 +20,8 @@
 #include "logic.h"
 
 const uint8_t FILTER_PIN[5] = {2, 3, 4, 5, 6};
-const uint8_t TR_PIN = 7, BIAS_PIN = 8, FAN_PIN = 9, LIGHT_PIN = 13;
-const uint8_t ON = LOW, OFF = HIGH;       // relay board inputs
+const uint8_t TR_PIN = 7, BIAS_PIN = 8, LIGHT_PIN = 13;
+const uint8_t ON = HIGH, OFF = LOW;       // driver chip inputs
 
 Controller ctl;
 bool host_tx = false;
@@ -33,9 +33,9 @@ bool overflow = false;
 // If the main loop ever stalls, drop the amp and stay off until the Pi reopens the port.
 // An interrupt rather than a watchdog reset, because older Nano bootloaders hang after one.
 ISR(WDT_vect) {
-  PORTB |= _BV(PB0);                        // bias off first
+  PORTB &= ~_BV(PB0);                       // bias off first
   for (volatile uint32_t i = 0; i < 30000; i++) {}  // roughly 60 ms
-  PORTD |= _BV(PD7);                        // then the T/R switch
+  PORTD &= ~_BV(PD7);                       // then the T/R switch
   for (;;) {}
 }
 
@@ -49,7 +49,7 @@ void watchdog_on() {
 }
 
 void setup() {
-  // HIGH before OUTPUT, so no relay ever clicks at power-up.
+  // Everything off. Until this runs the chip's own input resistors hold every output off.
   for (uint8_t p = 2; p <= 9; p++) { digitalWrite(p, OFF); pinMode(p, OUTPUT); }
   pinMode(LIGHT_PIN, OUTPUT);
   Serial.begin(115200);
@@ -130,7 +130,6 @@ void loop() {
   digitalWrite(TR_PIN, o.tr ? ON : OFF);
   for (uint8_t i = 0; i < 5; i++) if (o.filter != i + 1) digitalWrite(FILTER_PIN[i], OFF);  // old one off first
   if (o.filter) digitalWrite(FILTER_PIN[o.filter - 1], ON);
-  digitalWrite(FAN_PIN, o.fan ? OFF : ON);
   light(in.ms);
   if (answer) reply(seq, in);
 }

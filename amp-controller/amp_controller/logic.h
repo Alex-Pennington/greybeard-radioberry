@@ -6,7 +6,7 @@ enum Fault : uint8_t { OK = 0, LINK = 1, NO_FILTER = 2, SENSOR = 3, HOT = 4, SWR
 enum State : uint8_t { IDLE = 0, RELAY = 1, TX = 2, RELEASE = 3 };
 
 struct Inputs  { uint32_t ms; bool host_tx; uint32_t freq; int16_t c10; bool temp_ok; uint16_t fwd, rev; };
-struct Outputs { uint8_t filter; bool tr, bias, fan; };   // filter: 0 = none, 1..5
+struct Outputs { uint8_t filter; bool tr, bias; };   // filter: 0 = none, 1..5
 
 static inline uint8_t pick_filter(uint32_t f) {
   for (uint8_t i = 0; i < 5; i++) if (f >= FILTERS[i].lo_hz && f <= FILTERS[i].hi_hz) return i + 1;
@@ -18,12 +18,13 @@ class Controller {
   State state = IDLE;
   Fault fault = OK;
   bool  armed = false;          // needs to see "not transmitting" first, after start-up and every fault
-  Outputs out = {0, false, false, true};
+  Outputs out = {0, false, false};
 
   void heard(uint32_t ms) { last_cmd = ms; have_cmd = true; }
 
   const Outputs &step(const Inputs &in) {
-    const uint32_t t = in.ms;
+    const uint32_t t = in.ms, dt = t - prev_ms;
+    prev_ms = t;
     const bool link = have_cmd && (uint32_t)(t - last_cmd) <= LINK_MS;
     const bool busy = state != IDLE;
     const uint8_t need = pick_filter(in.freq);
@@ -34,9 +35,9 @@ class Controller {
     if (link && in.host_tx && !need && !fault) fault = NO_FILTER;
     if (state == TX) {
       if ((uint32_t)(t - state_ms) >= MAX_TX_MS && !fault) fault = TOO_LONG;
-      const bool bad = in.fwd >= FWD_MIN && (uint32_t)in.rev * 100 > (uint32_t)in.fwd * SWR_TRIP_PCT;
-      if (!bad) swr_ms = t;
-      else if ((uint32_t)(t - swr_ms) >= SWR_MS && !fault) fault = SWR;
+      // Too little forward power to judge: hold the count. Only a good reading clears it.
+      if (in.fwd >= FWD_MIN) bad_ms = (uint32_t)in.rev * 100 > (uint32_t)in.fwd * SWR_TRIP_PCT ? bad_ms + dt : 0;
+      if (bad_ms >= SWR_MS && !fault) fault = SWR;
     }
     if (fault) armed = false;
 
@@ -56,24 +57,22 @@ class Controller {
         break;
       case RELAY:
         if (!want) go(RELEASE, t);
-        else if ((uint32_t)(t - state_ms) >= RELAY_MS) { out.bias = true; swr_ms = t; go(TX, t); }
+        else if ((uint32_t)(t - state_ms) >= RELAY_MS) { out.bias = true; bad_ms = 0; go(TX, t); }
         break;
       case TX:
         if (!want) { out.bias = false; go(RELEASE, t); }
         break;
       case RELEASE:
         out.bias = false;
-        if ((uint32_t)(t - state_ms) >= RELAY_MS) { out.tr = false; tx_end = t; ran = true; go(IDLE, t); }
+        if ((uint32_t)(t - state_ms) >= RELAY_MS) { out.tr = false; go(IDLE, t); }
         break;
     }
 
-    if (ran && (uint32_t)(t - tx_end) >= FAN_RUN_ON_MS) ran = false;
-    out.fan = FAN_ALWAYS || state != IDLE || ran || !in.temp_ok || in.c10 >= FAN_C10;
     return out;
   }
 
  private:
   void go(State s, uint32_t t) { state = s; state_ms = t; }
-  uint32_t last_cmd = 0, state_ms = 0, filter_ms = 0, swr_ms = 0, tx_end = 0;
-  bool have_cmd = false, ran = false;
+  uint32_t last_cmd = 0, state_ms = 0, filter_ms = 0, prev_ms = 0, bad_ms = 0;
+  bool have_cmd = false;
 };

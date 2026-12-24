@@ -13,7 +13,7 @@ struct Rig {
 int main() {
   { Rig r; r.run(200); CHECK(r.c.armed && r.c.out.filter == 3 && !r.c.out.tr);
     r.key(true); r.run(2); CHECK(r.c.out.tr && !r.c.out.bias); r.run(RELAY_MS - 3); CHECK(!r.c.out.bias); r.run(5); CHECK(r.c.out.bias && r.c.state == TX);
-    r.key(false); r.run(1); CHECK(!r.c.out.bias && r.c.out.tr); r.run(RELAY_MS + 2); CHECK(!r.c.out.tr); CHECK(r.c.out.fan); r.run(61000); CHECK(r.c.out.fan == FAN_ALWAYS); }
+    r.key(false); r.run(1); CHECK(!r.c.out.bias && r.c.out.tr); r.run(RELAY_MS + 2); CHECK(!r.c.out.tr); }
   { Rig r; r.in.host_tx = true; r.run(2000); CHECK(!r.c.out.bias && !r.c.out.tr); r.key(false); r.run(60); r.key(true); r.run(100); CHECK(r.c.out.bias); }      // keyed at start-up
   { Rig r; r.run(200); r.key(true); r.run(100); r.link = false; r.run(302); CHECK(!r.c.out.bias && r.c.fault == LINK); r.run(RELAY_MS + 10); CHECK(!r.c.out.tr);
     r.link = true; r.run(1000); CHECK(!r.c.out.bias); r.key(false); r.run(100); r.key(true); r.run(100); CHECK(r.c.out.bias); }                              // link loss
@@ -22,6 +22,9 @@ int main() {
   { Rig r; r.run(200); r.key(true); r.run(100); r.in.c10 = 700; r.run(1); CHECK(r.c.fault == HOT); r.run(1); CHECK(!r.c.out.bias); r.key(false); r.in.c10 = 600; r.run(500); CHECK(r.c.fault == HOT); r.in.c10 = 540; r.run(500); CHECK(r.c.fault == OK); }
   { Rig r; r.run(200); r.key(true); r.run(100); r.in.temp_ok = false; r.run(2); CHECK(!r.c.out.bias && r.c.fault == SENSOR); }
   { Rig r; r.run(200); r.key(true); r.run(100); r.in.fwd = 400; r.in.rev = 190; r.run(1000); CHECK(r.c.out.bias); r.in.rev = 210; r.run(90); CHECK(r.c.out.bias); r.run(15); CHECK(!r.c.out.bias && r.c.fault == SWR); r.run(3000); CHECK(!r.c.out.bias); }
+  // Voice and keying dip often. Short gaps in forward power must not hide a bad antenna.
+  { Rig r; r.run(200); r.key(true); r.run(100); r.in.rev = 380; for (int i = 0; i < 5; i++) { r.in.fwd = 400; r.run(88); r.in.fwd = 0; r.run(2); } CHECK(!r.c.out.bias && r.c.fault == SWR); }
+  { Rig r; r.run(200); r.key(true); r.run(100); r.in.fwd = 400; for (int i = 0; i < 20; i++) { r.in.rev = 380; r.run(60); r.in.rev = 20; r.run(5); } CHECK(r.c.out.bias); }   // short tuning blips are allowed
   { Rig r; r.run(200); r.key(true); r.run(MAX_TX_MS + 100); CHECK(!r.c.out.bias && r.c.fault == TOO_LONG); }
   { Rig r; r.in.ms = 0xFFFFFF00u; r.run(200); r.key(true); r.run(500); CHECK(r.c.out.bias); }                                                                  // clock wrap
   // Random abuse. These must hold whatever the inputs do.
@@ -45,7 +48,7 @@ int main() {
       if (o.bias && !p.bias) CHECK(p.tr && in.ms - tr_on >= RELAY_MS);
       if (!o.tr && p.tr) CHECK(!p.bias && in.ms - bias_off >= RELAY_MS);
       if (o.filter != p.filter) { CHECK(!o.tr && !p.tr && !o.bias); filt = in.ms; }
-      if (o.bias) { tx++; CHECK(o.tr && o.filter && o.filter == pick_filter(in.freq) && in.host_tx && in.temp_ok && in.c10 < HOT_C10 && in.ms - heard <= LINK_MS && !c.fault && o.fan); }
+      if (o.bias) { tx++; CHECK(o.tr && o.filter && o.filter == pick_filter(in.freq) && in.host_tx && in.temp_ok && in.c10 < HOT_C10 && in.ms - heard <= LINK_MS && !c.fault); }
       p = o;
     }
   }

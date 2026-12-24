@@ -9,8 +9,9 @@ Tested only in simulation. Nothing has been run on a real Nano, Pi or amp.
 - `pi/`: the change to the Radioberry program on the Pi 4
 - `test/`: run `test/run.sh` for all of them; what it needs is at the top
 
-The Nano is soldered straight onto a bought 8-relay board with 12 V relays: D2 to D9 on IN8 to IN1.
-**Take the board's VCC to JD-VCC jumper off before any power.** With 12 V relays it would put 12 V on the Nano.
+One driver chip, a TBD62083APG or ULN2803A, does the switching. Its input pins 9 and 8 to 1 line up with the
+Nano's GND and D2 to D9, so it solders in right beside the Nano on a 50 x 70 mm perfboard. The fan runs from 12 V.
+**Load this sketch before connecting any load.** An earlier version for a relay board used the opposite polarity.
 
 It replaces the RB2AMPController. The filter board holds five filters, so the 160 m kit is left out
 (Alex, 2026-12-23) and the controller refuses to transmit on 160 m.
@@ -35,4 +36,5 @@ Without `RB_AMP_PORT` the program behaves as before. Live status is in `/dev/shm
 
 - The Pi link follows the SDR program's transmit bit and transmit frequency. It cannot see RF.
 - The amp turns off 0.5 s after the SDR program goes silent, or 0.25 s after the Pi program does.
+- A fault takes the amp's bias and the T/R switch off. It does not stop the Radioberry sending drive; unkey to clear it.
 - The heatsink cutoff, SWR trip and filter ranges are starting values, not measured ones.
