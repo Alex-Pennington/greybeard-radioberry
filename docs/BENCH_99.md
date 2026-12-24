@@ -70,8 +70,7 @@ S=~/bench-99-signals
 
 **The whole run takes about 58 minutes**, 26 of them keyed (calculated from the files at `--duty 0.5` and 10 s between bursts). The longest key time is 34 s.
 
-**Someone must be at the power switch all that time.** The player's cutoff and the runner's timer are both on the Pi. If the Pi hangs, nothing
-unkeys the radio.
+The player's cutoff and the runner's timer are both on the Pi. If the whole Pi hangs, neither can unkey the radio.
 
 Before each file the runner arms a systemd timer that resets the FPGA, and takes it away only when the player ended with exit code 0. It stops the
 whole run at any other exit code, if the recorder ends, if the timer fired, or on Ctrl-C. **After a stop the timer still fires**, within about a minute.
