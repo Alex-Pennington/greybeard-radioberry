@@ -419,6 +419,25 @@ class BothDead(Base):
         self.assertGreater(int(u["RuntimeMaxSec"]), 0)
         self.assertNotIn("WantedBy", u)                                     # it cannot start by itself
         self.assertNotIn("confirmed", u["ExecStart"])                       # the operator confirms each run
+        # Both seen with a real systemd: without the "-" ExecStopPost= never runs, because the file is gone by then, and
+        # without SendSIGKILL=no the retries end after TimeoutStopSec.
+        self.assertEqual((u["EnvironmentFile"], u["SendSIGKILL"]), ("-/run/rb_play.env", "no"))
+        self.assertLessEqual(int(u["TimeoutStopSec"]), 3)                   # systemd may wait this long before it cuts
+
+    def test_the_units_cut_goes_on_after_sigterm(self):
+        """systemd sends it when TimeoutStopSec is over."""
+        with open(os.path.join(self.dir, "pinctrl"), "w") as f:
+            f.write("#!/bin/sh\n" + FAIL_3.format(n=self.n, cut=self.cut))
+        os.chmod(f.name, 0o755)
+        script = self.unit()["ExecStopPost"].split(" -c ")[1].strip("'").replace("$$", "$")
+        p = subprocess.Popen(["/bin/sh", "-c", script.replace(tx.cut_mark(1024), os.path.join(self.dir, "mark"))],
+                             env={"PATH": self.dir + ":" + os.environ["PATH"], "SERVICE_RESULT": "signal"},
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        self.until(lambda: os.path.exists(self.n), 3, "no try", str)
+        p.terminate()
+        self.assertEqual(p.wait(10), 0)
+        self.assertTrue(os.path.exists(self.cut))
 
     def test_more_than_60_s_needs_the_external_cutoff(self):
         radio = self.new_radio()

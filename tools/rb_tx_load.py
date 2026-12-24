@@ -202,7 +202,6 @@ class Try:
 def cut(fd, command, port, log, reason=""):
     """Run the cut command again and again until it succeeds. The radio may be keyed: never give up.
     Every round tries first and reports then."""
-    subprocess._USE_VFORK = False   # with vfork, a start that hangs would stop every thread of this process
     files = cut_mark(port), log
     tries, n, rounds, fault = [], 0, 0, None
     while True:

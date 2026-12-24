@@ -173,6 +173,34 @@ rb_play.Source.payloads = slow""")
         self.assertEqual((self.log()["underruns"], self.radio.fpga.underruns), (0, 0))
 
 
+class Tones(Base):
+    """rb_play_tones.py: the files for the first steps."""
+
+    def test_the_two_files(self):
+        folder = os.path.join(self.dir, "new")
+        p = subprocess.run([os.path.join(HERE, "rb_play_tones.py"), folder], capture_output=True, text=True, check=True)
+        files = p.stdout.split()
+        self.assertEqual(files, [os.path.join(folder, f"tone_{n}s.wav") for n in (5, 50)])
+        for path, seconds in zip(files, (5, 50)):
+            with self.subTest(seconds):
+                source = rb_play.Source(path)
+                self.addCleanup(source.f.close)
+                source.scan(rb_play.Stop())
+                self.assertEqual(source.frames, seconds * 48000)
+                self.assertAlmostEqual(source.peak, 0.5, delta=0.002)       # so --peak sets the level of the steady tone
+                self.assertLess(rb_play.longest_seconds([source]), rb_play.BENCH_SECONDS)   # needs no external cutoff
+
+    def test_the_short_one_is_sent_as_one_carrier_1000_hz_up(self):
+        subprocess.run([os.path.join(HERE, "rb_play_tones.py"), self.dir], check=True, stdout=subprocess.DEVNULL)
+        self.run_tool(os.path.join(self.dir, "tone_5s.wav"), "--peak", "0.1")
+        v = np.concatenate([words(p) for p in self.radio.received if keyed(p)])[48000:4 * 48000]
+        air = np.conj(v[:, 0] + 1j * v[:, 1]) / 32767                       # the real radio mirrors what it is sent
+        s = np.abs(np.fft.fft(air * np.hanning(len(air)))) / len(air) * 2
+        self.assertAlmostEqual(s[3000], 0.1, delta=0.001)
+        s[2997:3004] = 0
+        self.assertLess(20 * np.log10(s.max() / 0.1), -60)
+
+
 class Paths(Base):
     """Every way out of a transmission unkeys the radio."""
 
