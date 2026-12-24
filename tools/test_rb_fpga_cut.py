@@ -89,12 +89,12 @@ class Transmit(Base):
         args = [self.iq(seconds)] if tool == "rb_play" else ["--key", str(seconds)]
         return r, self.start_tool(r, *args, tool=tool).wait(20)
 
-    def each(self):
+    def each(self, test):
         for tool in ("rb_play", "rb_tx_load"):
             for c0 in (0x17, 0xFF, 0):
                 with self.subTest(tool=tool, c0=c0):
-                    self.setUp()
-                    yield tool, c0
+                    self.setUp()                # an empty directory
+                    test(tool, c0)
 
     def assert_nothing_claimed(self, tool, code):
         """The cutoff acted, and nobody said that the radio had unkeyed."""
@@ -107,20 +107,22 @@ class Transmit(Base):
 
     def test_gone_while_keyed(self):
         """This radio does not show its key, so not one packet may be counted as showing it."""
-        for tool, c0 in self.each():
+        def test(tool, c0):
             _, code = self.run_with(lambda radio, real, n: ones(n, c0) if radio.heard_keyed > 150 else real(n), tool, 1.5)
             self.assert_nothing_claimed(tool, code)
             if tool == "rb_play":
                 self.assertEqual(self.log()["key_reported_packets"], 0)
                 self.assertLess(self.log()["keyed_seconds"], 1.3)            # it does not play on into nothing
+        self.each(test)
 
     def test_gone_at_the_moment_of_unkeying(self):
         """This radio shows its key. That the flag has gone then does not come from unkeying."""
-        def packet(radio, real, n):
-            radio.was_keyed = getattr(radio, "was_keyed", False) or radio.keyed
-            return flagged(real(n), 1) if radio.keyed else ones(n, c0) if radio.was_keyed else real(n)
-        for tool, c0 in self.each():
+        def test(tool, c0):
+            def packet(radio, real, n):
+                radio.was_keyed = getattr(radio, "was_keyed", False) or radio.keyed
+                return flagged(real(n), 1) if radio.keyed else ones(n, c0) if radio.was_keyed else real(n)
             self.assert_nothing_claimed(tool, self.run_with(packet, tool, 0.5)[1])
+        self.each(test)
 
     def test_gone_before_key_up(self):
         def packet(radio, real, n):
