@@ -5,8 +5,10 @@ Nothing was keyed. Which of the two comes first is not fixed, so both orders are
 """
 import json
 import os
+import signal
 import struct
 import sys
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -100,7 +102,9 @@ class Transmit(Base):
         """The cutoff acted, and nobody said that the radio had unkeyed."""
         self.assertEqual(code, 5, self.errors())
         self.assertTrue(os.path.exists(self.cut))
-        self.assertIn("cutoff fired; samples from the radio: constant", self.errors())
+        # The samples were -1 before the cut, so they show nothing about it.
+        self.assertIn("cutoff fired; samples from the radio: all -1 already before the cut. THE RADIO MAY STILL BE KEYED",
+                      self.errors())
         if tool == "rb_play":
             self.assertIs(self.log()["unkey_confirmed"], False)
             self.assertIn(SAID, self.log()["unkey_reason"])
@@ -123,6 +127,26 @@ class Transmit(Base):
                 return flagged(real(n), 1) if radio.keyed else ones(n, c0) if radio.was_keyed else real(n)
             self.assert_nothing_claimed(tool, self.run_with(packet, tool, 0.5)[1])
         self.each(test)
+
+    def test_a_cut_that_makes_the_samples_constant_still_counts(self):
+        """The cutoff acts first, and the -1 come from its cut: that does show that the cut worked."""
+        for tool in ("rb_play", "rb_tx_load"):
+            with self.subTest(tool):
+                self.setUp()
+                class Custom(review.Radio):
+                    def packet(radio, seq):
+                        return ones(seq, 0x17) if os.path.exists(self.cut) else super().packet(seq)
+                r = Custom()
+                self.addCleanup(lambda r=r: (setattr(r, "quit", True), r.join()))
+                p = self.start_tool(r, *([self.iq(5)] if tool == "rb_play" else ["--key", "5"]), tool=tool)
+                self.wait_keyed(r)
+                p.send_signal(signal.SIGSTOP)
+                self.until(lambda: os.path.exists(self.cut), 3, "no cut")
+                time.sleep(0.3)
+                p.send_signal(signal.SIGCONT)
+                self.assertEqual(p.wait(20), 5, self.errors())
+                self.assertIn("cutoff fired; samples from the radio: constant", self.errors())
+                self.assertNotIn("SWITCH OFF", self.errors())
 
     def test_gone_before_key_up(self):
         def packet(radio, real, n):

@@ -235,12 +235,45 @@ class CutAlone(Base):
                 except BrokenPipeError:
                     return True
             def open_log():
+                if not os.path.exists(self.dir + "/log"):       # the pipe closes before the first report
+                    return ""
                 with open(self.dir + "/log") as f:
                     return f.read()
             self.until(closed, 1, "the player's pipe is still open", str)
             self.until(lambda: open_log().count("FAILED") > 2, 2, "no second try", str)
             self.assertFalse(os.path.exists(self.cut))
         self.assertEqual(p.wait(5), tx.CUT_DONE)
+
+    def test_a_child_stuck_before_the_command_does_not_hold_the_players_pipe(self):
+        """The forked child has a copy of every open file until just before the command starts. If it is stuck before that,
+        a copy of the pipe would let the player's beats succeed, and the player would stay keyed."""
+        r, w = os.pipe()
+        self.addCleanup(os.close, w)
+        code = f"""
+import sys, time
+sys.path.insert(0, {HERE!r})
+import rb_tx_load as t
+t.cut_mark = lambda port: {self.dir + '/mark'!r}
+t.real_fork = lambda: time.sleep(4)
+Try = t.Try
+def slow(command):              # the child is there before the cutoff goes on
+    one = Try(command)
+    time.sleep(0.2)
+    return one
+t.Try = slow
+print(flush=True)
+t.cut({r}, "true", "test", None)"""
+        p = subprocess.Popen([sys.executable, "-c", code], pass_fds=[r], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (p.kill(), p.communicate()))
+        os.close(r)
+        p.stdout.readline()
+
+        def closed():
+            try:
+                os.write(w, b"k")
+            except BrokenPipeError:
+                return True
+        self.until(closed, 2, "the player's beats still succeed", str)
 
     def test_a_real_fork_starts_the_command_quickly(self):
         """With locked memory and real-time priority, where allowed. The figures are for docs/RB_PLAY.md."""
@@ -439,6 +472,13 @@ rb_tx_load.real_time = lambda n: "NO: test" if n > 10 else real(n)""")
                     self.assertEqual(p.wait(20), 0, self.errors())
                     if tool == "rb_play":
                         os.unlink(os.path.join(self.dir, "rest"))
+
+    def test_a_priority_that_is_not_real_time_is_no_error(self):
+        """Linux may forbid the way from idle priority back to normal. That must not stop the program with an error."""
+        code = ("import os, rb_tx_load as t; os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0)); t.normal_priority(); "
+                "assert os.sched_getscheduler(0) == os.SCHED_IDLE")
+        p = subprocess.run([sys.executable, "-c", code], cwd=HERE, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
 
     def test_no_program_is_started_while_keyed(self):
         """Python can hold up the whole player while a program starts, so the player starts none. sudo is asked before."""
