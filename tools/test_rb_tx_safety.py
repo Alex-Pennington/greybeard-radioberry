@@ -211,6 +211,64 @@ class CutAlone(Base):
                 os.unlink(self.cut)
                 p.kill()
 
+    def test_a_start_that_hangs_freezes_nothing(self):
+        """Debian's Python 3.11.2 with vfork() stops here for as long as the start hangs, with the player's pipe open."""
+        script = self.cut_script("touch {cut}\n")
+        old = signal.signal(signal.SIGIO, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGIO, old)
+        r, w = os.pipe()
+        self.addCleanup(os.close, w)
+        with open(script, "r+") as f:
+            fcntl.fcntl(f, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+            c = f"import sys; sys.path.insert(0, {HERE!r}); import rb_tx_load as t; t.CUT_TRY = t.CUT_PAUSE = 0.05\n"
+            c += f"print(flush=True); t.cut({r}, {script!r}, 'test{os.getpid()}', {self.dir + '/log'!r})"
+            mark = tx.cut_mark(f"test{os.getpid()}")
+            self.addCleanup(lambda: os.path.exists(mark) and os.unlink(mark))
+            p = subprocess.Popen([sys.executable, "-c", c], pass_fds=[r], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            self.addCleanup(lambda: (p.kill(), p.communicate()))
+            os.close(r)
+            p.stdout.readline()
+
+            def closed():
+                try:
+                    os.write(w, b"k")
+                except BrokenPipeError:
+                    return True
+            def open_log():
+                with open(self.dir + "/log") as f:
+                    return f.read()
+            self.until(closed, 1, "the player's pipe is still open", str)
+            self.until(lambda: open_log().count("FAILED") > 2, 2, "no second try", str)
+            self.assertFalse(os.path.exists(self.cut))
+        self.assertEqual(p.wait(5), tx.CUT_DONE)
+
+    def test_a_real_fork_starts_the_command_quickly(self):
+        """With locked memory and real-time priority, where allowed. The figures are for docs/RB_PLAY.md."""
+        code = f"""
+import json, sys, time
+sys.path.insert(0, {HERE!r})
+import rb_tx_load as t
+report = {{"real_time": t.real_time(t.CUTOFF_PRIORITY) or "yes", "locked": t.lock_memory() or "yes"}}
+popen = t.subprocess.Popen
+for kind in ("fork", "as Python likes"):
+    if kind != "fork":
+        t.subprocess.Popen = lambda *a, preexec_fn, **k: popen(*a, **k)
+    ms = []
+    for _ in range(50):
+        start = time.monotonic()
+        one = t.Try("true")
+        while one.code() is None:
+            time.sleep(0.0002)
+        assert one.code() == 0, one.code()
+        ms.append(round((time.monotonic() - start) * 1000, 1))
+    report[kind + ", ms to the end of the command: median, worst"] = sorted(ms)[25], max(ms)
+    worst = max(ms) if kind == "fork" else worst
+print(json.dumps(report))
+sys.exit(worst > 500)"""
+        p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+        print("start of the cut command:", p.stdout.strip(), file=sys.stderr)
+        self.assertEqual(p.returncode, 0, p.stderr)
+
     def test_no_thread_to_be_had(self):
         p = self.cut_alone(f"touch {self.cut}", "def start(self): raise RuntimeError\nt.threading.Thread.start = start")
         self.assertEqual(p.wait(5), tx.CUT_DONE)
@@ -360,6 +418,48 @@ rb_tx_load.real_time = lambda n: "NO: test" if n > 10 else real(n)""")
         self.wait_keyed(radio)
         self.assertEqual(os.sched_getscheduler(p.pid), os.SCHED_OTHER)
         self.assertEqual(p.wait(20), 0)
+
+    def test_a_priority_from_whoever_started_the_program_is_given_up(self):
+        """As above, but the program already runs at real-time priority 10. It must not stay there without its cutoff."""
+        for tool, args in (("rb_play", [self.iq(3)]), ("rb_tx_load", ["--key", "3"])):
+            for flag in ("0", "os.SCHED_RESET_ON_FORK"):        # with the flag the cutoff does not inherit the priority
+                with self.subTest(tool=tool, flag=flag):
+                    radio = self.new_radio()
+                    p = self.start_tool(radio, *args, tool=tool, patch=f"""
+try:
+    os.sched_setscheduler(0, os.SCHED_FIFO | {flag}, os.sched_param(10))
+except OSError:
+    sys.exit(77)
+real = rb_tx_load.real_time
+rb_tx_load.real_time = lambda n: "NO: test" if n > 10 else real(n)""")
+                    self.until(lambda: radio.heard_keyed >= 120 or p.poll() == 77, 15, "never keyed")
+                    if p.poll() == 77:
+                        self.skipTest("this system does not allow real-time priority")
+                    self.assertEqual(os.sched_getscheduler(p.pid) & ~os.SCHED_RESET_ON_FORK, os.SCHED_OTHER)
+                    self.assertEqual(p.wait(20), 0, self.errors())
+                    if tool == "rb_play":
+                        os.unlink(os.path.join(self.dir, "rest"))
+
+    def test_no_program_is_started_while_keyed(self):
+        """Python can hold up the whole player while a program starts, so the player starts none. sudo is asked before."""
+        for tool, args in (("rb_play", [self.iq(1)]), ("rb_tx_load", ["--key", "1"])):
+            with self.subTest(tool):
+                radio = self.new_radio()
+                p = self.start_tool(radio, *args, tool=tool, patch="""
+armed = False
+def hook(event, _):
+    if event in ("subprocess.Popen", "os.fork", "os.forkpty", "os.posix_spawn", "os.system", "os.exec"):
+        os.write(2, f"{event} {'WHILE KEYED' if armed else 'before'}\\n".encode())
+sys.addaudithook(hook)
+real = rb_tx_load.Cutoff.beat
+def beat(self):
+    global armed
+    armed = True
+    real(self)
+rb_tx_load.Cutoff.beat = beat""")
+                self.assertEqual(p.wait(20), 0, self.errors())
+                self.assertIn("os.fork before", self.errors())              # the cutoff: so the hook works
+                self.assertNotIn("WHILE KEYED", self.errors())
 
     def test_the_cutoff_has_the_higher_priority(self):
         code = "import rb_tx_load as t; print(t.real_time(t.CUTOFF_PRIORITY), t.lock_memory())"

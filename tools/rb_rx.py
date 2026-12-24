@@ -8,7 +8,7 @@ use I - jQ.
 It cannot transmit: the MOX bit and all transmit samples are constant zero, and
 check_outgoing() inspects every packet just before it is sent.
 
-Exit codes: 0 done, 1 interrupted, 2 no radio, no samples or constant ones, 3 key/PTT input active, 4 packet refused.
+Exit codes: 0 done, 1 interrupted, 2 no radio, no samples, constant ones or a cut FPGA, 3 key/PTT input active, 4 packet refused.
 
 Protocol: Metis "How it works" V1.33, openHPSDR USB protocol V1.60, Hermes-Lite 2 wiki "Protocol".
 """
@@ -52,6 +52,11 @@ class KeyActive(Exception):
     pass
 
 
+class FpgaCut(RadioError):
+    def __init__(self):
+        super().__init__("every sample is -1: the FPGA was cut or is not loaded. Its key flag means nothing then")
+
+
 _held = {}
 
 
@@ -92,6 +97,12 @@ def check_outgoing(p):
             raise TransmitRefused("drive or PA not zero")
         if any(p[f + 8:f + 512]):
             raise TransmitRefused("transmit samples not zero")
+
+
+def all_ones(p):
+    """True if a data packet ends in samples that are all -1. A cut or unloaded FPGA reads as all ones; seen on the
+    real radio. Its key flag then reads as active, which is false. The packet's first samples can be from before the cut."""
+    return b"".join(p[i:i + 6] for i in range(904, SIZE, 8)) == b"\xff" * 96
 
 
 class Receiver:
@@ -164,6 +175,8 @@ class Receiver:
             if c0 & 0x80:
                 continue
             if c0 & 0x05:
+                if all_ones(p):
+                    raise FpgaCut
                 raise KeyActive(f"radio reports its key or PTT input active (C0=0x{c0:02x})")
             if c0 & 0x78 == 0 and c1 & 1:
                 self.overloads += 1
@@ -198,6 +211,18 @@ class Receiver:
         """How long the samples had not changed at the end. Noise always changes, so that means a cut or unloaded FPGA."""
         return round((self.samples - self.changed_at) / self.rate, 1)
 
+    def look_again(self):
+        """The key flag was active while the samples still changed. After a cut the two need not come in the same packet, so
+        see whether the samples turn into -1 within 0.1 s."""
+        end = time.monotonic() + 0.1
+        while time.monotonic() < end:
+            try:
+                p = self.sock.recv(2048)
+            except OSError:
+                continue
+            if p[:4] == b"\xef\xfe\x01\x06" and all_ones(p):
+                raise FpgaCut
+
     def record(self, out, seconds):
         for _ in range(4):
             self.send_registers()
@@ -216,6 +241,9 @@ class Receiver:
                 iq = self.accept(self.sock.recv(2048))
             except socket.timeout:
                 iq = None
+            except KeyActive:
+                self.look_again()
+                raise
             if iq is not None:
                 out.write(iq.tobytes())
                 last_data = now
@@ -247,7 +275,7 @@ def main():
     except RadioError as e:
         print(f"rb_rx: {e}", file=sys.stderr)
         return 2
-    radio, result, code = None, "ok", 0
+    radio, result, code, cut = None, "ok", 0, False
     start = datetime.datetime.now(datetime.timezone.utc)
     try:
         radio = rx.discover()
@@ -260,7 +288,7 @@ def main():
     except KeyboardInterrupt:
         result, code = "interrupted", 1
     except (RadioError, OSError) as e:
-        result, code = str(e), 2
+        result, code, cut = str(e), 2, isinstance(e, FpgaCut)
     except KeyActive as e:
         result, code = str(e), 3
     except TransmitRefused as e:
@@ -277,7 +305,7 @@ def main():
             "missing_packets": rx.missing, "measured_rate": rx.measured_rate(), "gap_at": rx.gap_at[:1000], "clipped_samples": rx.clipped,
             "adc_overload_packets": rx.overloads,
             "power_dbfs": round(10 * np.log10(mean_sq / FULL_SCALE**2), 2) if mean_sq else None,
-            "samples_at_end": f"constant for the last {still} s" if still else "changing" if rx.samples else "none",
+            "samples_at_end": "all -1" if cut else f"constant for the last {still} s" if still else "changing" if rx.samples else "none",
             "result": result,
         }
         with open(args.out + ".json", "w") as f:

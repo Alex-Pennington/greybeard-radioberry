@@ -337,6 +337,8 @@ class Player(tx.LoadTest):
                 self.missing += lost
                 if lost * PACKET > RATE / 2:
                     raise RadioError(f"{lost} packets lost at once")
+            if rb_rx.all_ones(p):
+                raise rb_rx.FpgaCut
             if not keyed and any(p[f] & 0x85 in (1, 4, 5) for f in (11, 523)):
                 raise KeyActive("the radio reports its key or PTT input active")
             self.expected = (seq + 1) % 2**32

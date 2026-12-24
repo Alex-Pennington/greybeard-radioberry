@@ -171,8 +171,16 @@ def report_cut(text, mark=None, log=None):
         tell(log, line)
 
 
+def real_fork():
+    """Runs in the new process, see Try. There is nothing to do."""
+
+
 class Try:
-    """One run of the cut command. Even its start can hang, with the SD card, so that is done in a thread."""
+    """One run of the cut command. Even its start can hang, with the SD card, so that is done in a thread.
+
+    Python prefers vfork() for the start, and up to 3.11.3 it holds the interpreter lock until the new program is running:
+    a start that hangs would freeze the whole cutoff. With a preexec_fn Python has to use a real fork(), because the function
+    runs in the new process. That is a public option; should it ever go away, each try fails with a message."""
 
     def __init__(self, command):
         self.command, self.process, self.error = command, None, None
@@ -184,7 +192,7 @@ class Try:
     def start(self):
         try:
             self.process = subprocess.Popen(shlex.split(self.command), stdin=subprocess.DEVNULL,
-                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=real_fork)
         except Exception as e:
             self.error = repr(e)
 
@@ -297,6 +305,12 @@ def real_time(priority):
         return f"NO: {e.strerror}"
 
 
+def normal_priority():
+    """Give up a real-time priority that came from whoever started this program. Always allowed."""
+    if (policy := os.sched_getscheduler(0)) != os.SCHED_OTHER:
+        os.sched_setscheduler(0, os.SCHED_OTHER | policy & os.SCHED_RESET_ON_FORK, os.sched_param(0))
+
+
 def lock_memory():
     """Keep what is in memory there, so that a slow SD card cannot hold this process up. None, or why not.
     Only without a limit: with one, asking for more memory could fail while keyed."""
@@ -308,8 +322,10 @@ def lock_memory():
 
 
 def shows_key(p):
-    """The radio's packets have a place for its key state. Unproven: whether this radio fills it in."""
-    return len(p) == SIZE and p[:4] == b"\xef\xfe\x01\x06" and any(p[f] & 0x81 == 1 for f in (11, 523))
+    """The radio's packets have a place for its key state. Unproven: whether this radio fills it in.
+    A cut FPGA reads as all ones, its key flag too: that is not the radio's key."""
+    return (len(p) == SIZE and p[:4] == b"\xef\xfe\x01\x06" and any(p[f] & 0x81 == 1 for f in (11, 523))
+            and not rb_rx.all_ones(p))
 
 
 class Cutoff:
@@ -350,7 +366,9 @@ class Cutoff:
                 os._exit(10)
         signal.pthread_sigmask(signal.SIG_SETMASK, old)
         os.close(r)
-        if not missing["real_time_priority"]:       # never this process alone, above its cutoff
+        if missing["real_time_priority"]:           # never this process alone, above its cutoff
+            normal_priority()
+        else:
             real_time(PRIORITY)
         os.set_blocking(self.w, False)      # a stopped cutoff must not block the player while keyed
         self.code = None
@@ -469,7 +487,7 @@ class LoadTest(rb_rx.Receiver):
 
     def unkey(self):
         """Send unkeyed packets for 0.5 s: the radio program repeats its key state every 0.1 s.
-        False if the cutoff must act: the radio was gone at the end, or still showed its key.
+        False if the cutoff must act: the radio or its FPGA was gone at the end, or still showed its key.
         True does not prove that it unkeyed. unkey_confirmed says that, and needs a radio that shows its key."""
         start, heard, last = self.now(), 0, b""
         packets, shown = self.packets - self.at_key_up[0], self.key_active_seen - self.at_key_up[1]
@@ -489,6 +507,8 @@ class LoadTest(rb_rx.Receiver):
                 pass
         if not heard:
             self.unkey_reason = "no packets from the radio while unkeying"
+        elif rb_rx.all_ones(last):
+            self.unkey_reason = "every sample is -1: the FPGA was cut or is not loaded, so it cannot show that it unkeyed"
         elif shows_key(last):
             self.unkey_reason = "the radio still shows its key"
         elif shown <= packets / 2:
