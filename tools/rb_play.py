@@ -23,10 +23,7 @@ import os
 import platform
 import queue
 import select  # noqa: F401  (tools/test_rb_play_review.py uses it from here)
-import shlex
-import shutil
 import signal
-import subprocess
 import sys
 import threading
 import time
@@ -561,16 +558,6 @@ class Rest:
             time.sleep(0.05)
 
 
-def check_cut_command(command):
-    """Refuse to start if the cutoff could not work. Does not run the command."""
-    words = shlex.split(command)
-    if not words or not shutil.which(words[0]):
-        raise RadioError(f"cutoff command not found: {command}")
-    if words[:2] == ["sudo", "-n"]:
-        if subprocess.run(["sudo", "-n", "-l", *words[2:]], capture_output=True).returncode:
-            raise RadioError(f"no permission to run the cutoff command: {command}")
-
-
 def write_json(path, record):
     """Whole or not at all, also when the disk is full or the power fails."""
     with open(path + ".tmp", "w") as f:
@@ -635,6 +622,7 @@ def transmit(a, source, rest, stop):
         result, code = f"program fault: {e!r}", 2
     if player and player.cut:
         record.update(player.figures())
+        player.warn_unconfirmed("rb_play")
         record["samples_sent"] = min(player.file_packets * PACKET, source.samples)
         ran = time.monotonic() - began
         record["cpu_seconds_per_second"] = round((time.process_time() - cpu) / ran, 4)
@@ -730,7 +718,7 @@ def main():
                 print(json.dumps({**s.report, "peak_memory_mb": peak_memory_mb()}))
         if a.check:
             return 0
-        check_cut_command(a.cut_command)
+        tx.check_cut_command(a.cut_command)
         rest = Rest(a.state, a.duty)
         for s in sources:
             if code := transmit(a, s, rest, stop):

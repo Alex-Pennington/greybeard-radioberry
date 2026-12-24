@@ -24,7 +24,7 @@ import rb_play  # noqa: E402
 import rb_rx  # noqa: E402
 import rb_play_selftest as st  # noqa: E402
 from rb_play import FILL, LEAD, PACKET, TAIL  # noqa: E402
-from test_rb_tx_load import keyed  # noqa: E402
+from test_rb_tx_load import end_cutoffs_later, keyed  # noqa: E402
 
 PREFIX = "import sys; sys.path.insert(0, %r); import rb_play, time\n" % HERE
 
@@ -42,8 +42,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
-        # A cutoff never gives up, and its cut command fails once the folder is gone.
-        self.addCleanup(subprocess.run, ["pkill", "-9", "-f", d.name])
+        end_cutoffs_later(self, d.name)
         self.dir, self.cut = d.name, os.path.join(d.name, "cut")
         self.radio = self.new_radio()
 

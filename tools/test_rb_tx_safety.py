@@ -4,6 +4,7 @@ Everything runs against a simulated radio. It stays keyed until told otherwise, 
 To run the classes side by side:
 for c in $(grep -oP '^class \\K\\w+' tools/test_rb_tx_safety.py); do python3 tools/test_rb_tx_safety.py $c & done; wait
 """
+import fcntl
 import json
 import os
 import select
@@ -102,7 +103,7 @@ class CutFails(Base):
         if self.tool == "rb_play":
             log = self.log()
             self.assertEqual((log["cutoff"], log["cut_command_succeeded"], log["samples_after_cut"], log["exit_code"]),
-                             ("fired", True, "stopped", 5))
+                             ("fired", True, "had stopped before the cut", 5))
 
     def test_command_fails_three_times_then_works_after_the_program_was_killed(self):
         p = self.keyed(FAIL_3)
@@ -160,8 +161,60 @@ subprocess.Popen.kill = kill""")
         self.assertNotIn("SWITCH OFF", self.errors())
 
 
+    def test_a_start_that_hangs_is_told_and_does_not_end_the_tries(self):
+        """As with a hung SD card, the system call that starts the command does not return: this test holds a lease on
+        the file, so the kernel lets nobody open it."""
+        p = self.keyed("touch {cut}\n")
+        old = signal.signal(signal.SIGIO, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGIO, old)
+        with open(os.path.join(self.dir, "cut.sh"), "r+") as f:
+            fcntl.fcntl(f, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+            p.kill()
+            self.until(lambda: self.errors().count("MAY STILL BE KEYED") > 1, 7, "nobody was told")
+            self.assertFalse(os.path.exists(self.cut))
+        self.until(lambda: os.path.exists(self.cut), 3, "it did not go on")
+
+
 class CutFailsTxLoad(CutFails):
     tool = "rb_tx_load"
+
+
+class CutAlone(Base):
+    """cut() by itself, without a player."""
+
+    def cut_alone(self, command, patch="", stderr=None):
+        c = f"import os, sys, time; sys.path.insert(0, {HERE!r}); import rb_tx_load as t; t.CUT_TRY = t.CUT_PAUSE = 0.05\n{patch}\n"
+        c += f"t.cut(os.open('/dev/null', 0), {command!r}, 'test{os.getpid()}', {self.dir + '/log'!r})"
+        self.addCleanup(lambda: os.path.exists(tx.cut_mark(f"test{os.getpid()}")) and os.unlink(tx.cut_mark(f"test{os.getpid()}")))
+        p = subprocess.Popen([sys.executable, "-c", c], stderr=stderr or subprocess.DEVNULL)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        return p
+
+    def test_hanging_commands_that_cannot_be_killed_do_not_pile_up(self):
+        script = self.cut_script("echo x >> {n}\nwhile [ ! -e {n}.go ]; do sleep 0.05; done\ntouch {cut}\n")
+        p = self.cut_alone(script, "def kill(self): raise PermissionError\nt.subprocess.Popen.kill = kill")
+        time.sleep(3)
+        self.assertEqual(self.tries(), tx.CUT_AT_ONCE)
+        with open(self.dir + "/log") as f:
+            self.assertIn("5 tries hang", f.read())
+        with open(self.n + ".go", "w"):
+            pass
+        self.assertEqual(p.wait(5), tx.CUT_DONE)                # one that ends after all still counts
+
+    def test_the_first_try_comes_before_any_report_and_reports_cannot_stop_it(self):
+        for fault in ("def report_cut(*a): raise MemoryError\nt.report_cut = report_cut",
+                      "def report_cut(*a): time.sleep(1000)\nt.report_cut = report_cut",
+                      "def tell(*a): raise SystemExit\nt.tell = tell"):
+            with self.subTest(fault):
+                p = self.cut_alone(f"touch {self.cut}", fault)
+                self.assert_cut_within(3, "no try")
+                os.unlink(self.cut)
+                p.kill()
+
+    def test_no_thread_to_be_had(self):
+        p = self.cut_alone(f"touch {self.cut}", "def start(self): raise RuntimeError\nt.threading.Thread.start = start")
+        self.assertEqual(p.wait(5), tx.CUT_DONE)
+        self.assertTrue(os.path.exists(self.cut))
 
 
 class AfterACut(Base):
@@ -179,6 +232,19 @@ class AfterACut(Base):
         self.assertEqual(self.start_tool(radio, "--restarted-after-cut", self.iq(0.3)).wait(20), 0, self.errors())
         self.assertGreater(radio.heard_keyed, 0)
         self.assertFalse(os.path.exists(tx.cut_mark(radio.port)))
+        self.assertRegex(self.errors(), r"cleared the mark of the cut on \d{4}-\d\d-\d\d")
+
+    def test_the_mark_of_a_cutoff_that_is_still_trying_is_not_cleared(self):
+        radio = self.new_radio()
+        p = self.start_tool(radio, self.iq(10), cut=self.cut_script("exit 1\n"))
+        self.wait_keyed(radio)
+        p.kill()
+        self.until(lambda: os.path.exists(tx.cut_mark(radio.port)), 3, "no mark")
+        for tool, args in (("rb_play", [self.iq(0.3, name="y.iq")]), ("rb_tx_load", ["--key", "0.3"])):
+            with self.subTest(tool):
+                self.assertEqual(self.start_tool(radio, "--restarted-after-cut", *args, tool=tool).wait(20), 2)
+                self.assertIn("in use", self.errors())
+                self.assertNotIn("has cleared", self.errors())
 
     def test_rb_tx_load_does_not_key_when_the_samples_never_change(self):
         radio = self.new_radio(amplitude=0.0)
@@ -544,6 +610,21 @@ rb_rx.Receiver.record = lambda self, out, seconds: real(self, out, 0.1)""")
         radio = self.ends(2, "no permission to run the cutoff command", cut="sudo -n true",
                           patch=f"os.environ['PATH'] = {self.dir!r} + ':' + os.environ['PATH']")
         self.assertEqual(radio.received, [])
+
+    def test_07_a_cut_command_that_cannot_be_read(self):
+        for tool, args in (("rb_play", [self.iq(0.3)]), ("rb_tx_load", ["--key", "0.3"])):
+            with self.subTest(tool):
+                radio = self.ends(2, "cannot read the cutoff command", *args, cut='"', tool=tool)
+                self.assertNotIn("Traceback", self.errors())
+                self.assertEqual(radio.received, [])
+
+    def test_07_the_cutoff_has_a_name_of_its_own(self):
+        radio = self.new_radio()
+        p = self.start_tool(radio, self.iq(10))
+        self.wait_keyed(radio)
+        for name in ("comm", "cmdline"):
+            with open(f"/proc/{self.cutoff_pid(p)}/{name}") as f:
+                self.assertEqual(f.read().strip("\0\n"), "rb_cutoff")
 
     def test_08_wrong_sample_rate(self):
         radio = self.ends(2, "samples per second, not 48000", radio=self.new_radio(rate=96000))

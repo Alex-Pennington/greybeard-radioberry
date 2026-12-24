@@ -14,9 +14,11 @@ import ctypes
 import datetime
 import json
 import os
+import queue
 import resource
 import select
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -34,6 +36,7 @@ MAX_KEY = 5.0
 QUIET = 0.5                               # receive only, before and after
 CUT = "sudo -n pinctrl set 27 op dl"      # FPGA nCONFIG low: the FPGA loses its program
 CUT_TRY, CUT_PAUSE = 2.0, 0.5             # s: for one try, and before the next
+CUT_AT_ONCE = 5                           # tries that may hang at the same time
 PRIORITY, CUTOFF_PRIORITY = 10, 20        # real-time, where the system allows it: the cutoff comes first
 CUT_DONE = 9                              # exit code of the cutoff process: the cut command succeeded
 
@@ -87,13 +90,48 @@ def utc():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
 
 
-def say(text):
-    """A line on the terminal, if it takes one now: a blocked terminal must not hold up the caller."""
+class Teller:
+    """Writes lines to one place in a thread of its own: a blocked terminal or a hung SD card holds up nobody."""
+
+    def __init__(self, path):
+        self.path, self.lines = path, queue.Queue(100)
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        while True:
+            line = self.lines.get()
+            try:
+                if self.path is None:
+                    os.write(2, (line + "\n").encode())
+                else:
+                    with open(self.path, "a") as f:
+                        f.write(line + "\n")
+            except (OSError, ValueError):
+                pass
+            self.lines.task_done()
+
+
+_tellers = {}
+
+
+def tell(path, line):
+    """Hand a line over for this file, or for the terminal if path is None. Never waits and never fails."""
     try:
-        if select.select([], [2], [], 0)[1]:
-            os.write(2, (text + "\n").encode())
-    except (OSError, ValueError):
+        if path not in _tellers:
+            _tellers[path] = Teller(path)
+        _tellers[path].lines.put_nowait(line)
+    except Exception:           # it is stuck and its queue is full, or there is no thread to be had
         pass
+
+
+def say(text):
+    tell(None, text)
+
+
+def wait_told(seconds):
+    end = time.monotonic() + seconds
+    while any(t.lines.unfinished_tasks for t in _tellers.values()) and time.monotonic() < end:
+        time.sleep(0.01)
 
 
 def cut_mark(port):
@@ -110,67 +148,107 @@ def warn_cut_command(program, command):
 def check_not_cut(port, restarted):
     path = cut_mark(port)
     if restarted and os.path.exists(path):
+        when = datetime.datetime.fromtimestamp(os.path.getmtime(path), datetime.timezone.utc)
         os.unlink(path)
+        print(f"rb cutoff: --restarted-after-cut has cleared the mark of the cut on {when:%Y-%m-%d %H:%M:%S} UTC. Leave this "
+              "option out next time", file=sys.stderr, flush=True)
     if os.path.exists(path):
         raise RadioError("the cutoff has reset the FPGA, so the next power is unknown. Restart the driver and the radio "
                          "program, then add --restarted-after-cut")
 
 
 def report_cut(text, mark=None, log=None):
-    """Tell the terminal and these two files. Nothing here may stop the cutoff."""
+    """Tell the terminal and these two files. Nothing here may stop the cutoff or hold it up."""
     line = f"{utc()} {text}"
-    say("rb cutoff: " + line)
-
-    def write(path):
+    if mark:                        # in memory, so written at once
         try:
-            with open(path, "a") as f:
+            with open(mark, "a") as f:
                 f.write(line + "\n")
         except OSError:
             pass
-    if mark:
-        write(mark)
+    say("rb cutoff: " + line)
     if log:
-        try:                        # in a thread, because writing to a hung SD card never returns
-            t = threading.Thread(target=write, args=(log,), daemon=True)
-            t.start()
-            t.join(0.5)
-        except RuntimeError:
+        tell(log, line)
+
+
+class Try:
+    """One run of the cut command. Even its start can hang, with the SD card, so that is done in a thread."""
+
+    def __init__(self, command):
+        self.command, self.process, self.error = command, None, None
+        try:
+            threading.Thread(target=self.start, daemon=True).start()
+        except Exception:           # no thread to be had
+            self.start()
+
+    def start(self):
+        try:
+            self.process = subprocess.Popen(shlex.split(self.command), stdin=subprocess.DEVNULL,
+                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception as e:
+            self.error = repr(e)
+
+    def code(self):
+        """The exit code, or why it did not start; None while it runs or is still starting."""
+        return self.error or (self.process and self.process.poll())
+
+    def kill(self):
+        try:
+            self.process and self.process.kill()
+        except OSError:             # not allowed for sudo, which runs as root; so do not wait for it
             pass
 
 
-def cut(command, port, log):
-    """Run the cut command again and again until it succeeds. The radio may be keyed: never give up."""
+def cut(fd, command, port, log, reason=""):
+    """Run the cut command again and again until it succeeds. The radio may be keyed: never give up.
+    Every round tries first and reports then."""
+    subprocess._USE_VFORK = False   # with vfork, a start that hangs would stop every thread of this process
     files = cut_mark(port), log
-    report_cut("cutting: resetting the FPGA", *files)
-    running, n = [], 0
+    tries, n, rounds, fault = [], 0, 0, None
     while True:
-        n += 1
-        why = None
         try:
-            running.append(subprocess.Popen(shlex.split(command), stdin=subprocess.DEVNULL,
-                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            if rounds:
+                time.sleep(CUT_PAUSE)
+            rounds += 1
+            tries = [t for t in tries if t.code() in (None, 0)]     # a slow earlier try may still succeed
+            new = None
+            if len(tries) < CUT_AT_ONCE:
+                n += 1
+                new = Try(command)
+                tries.append(new)
             end = time.monotonic() + CUT_TRY
+            if fd is not None:
+                closing, fd = fd, None
+                os.close(closing)               # the player's next beat fails, and it unkeys
+                report_cut("cutting: resetting the FPGA" + reason, *files)
+            if fault:
+                told, fault = fault, None
+                report_cut(f"fault in the cutoff: {told}. THE RADIO MAY STILL BE KEYED: SWITCH OFF ITS POWER. Trying again")
+            why = None
             while why is None:
-                codes = [p.poll() for p in running]         # a slow earlier try may still succeed
+                codes = [t.code() for t in tries]
                 if 0 in codes:
                     report_cut(f"the cut command succeeded, try {n}", *files)
+                    wait_told(1)
                     os._exit(CUT_DONE)
-                if codes[-1] is not None:
-                    why = f"exit code {codes[-1]}"
+                if new and codes[-1] is not None:
+                    why = f"exit code {codes[-1]}" if isinstance(codes[-1], int) else codes[-1]
                 elif time.monotonic() > end:
                     why = f"no end within {CUT_TRY:.0f} s"
-                    running[-1].kill()      # not allowed for sudo, which runs as root; so do not wait for it
+                    if new:
+                        new.kill()
+                    else:
+                        why = f"{len(tries)} tries hang, and a new one has to wait until one of them ends"
                 time.sleep(0.01)
-        except Exception as e:
-            why = why or repr(e)
-        running = [p for p in running if p.returncode is None]
-        report_cut(f"THE CUT COMMAND FAILED, try {n} ({why}). THE RADIO MAY STILL BE KEYED: SWITCH OFF ITS POWER. "
-                   "Trying again", *(files if n <= 20 or n % 100 == 0 else ()))
-        time.sleep(CUT_PAUSE)
+            report_cut(f"THE CUT COMMAND FAILED, try {n} ({why}). THE RADIO MAY STILL BE KEYED: SWITCH OFF ITS POWER. "
+                       "Trying again", *(files if rounds <= 20 or rounds % 100 == 0 else ()))
+        except BaseException as e:              # a fault in this program must not end it either
+            fault = repr(e)
 
 
 def cutoff(fd, command, limit, port, log):
     """The second process. Heartbeats arrive on fd; 'd' means safely unkeyed. Anything else cuts."""
+    reason = ""
     try:
         end = time.monotonic() + limit
         while (left := end - time.monotonic()) > 0:
@@ -181,9 +259,35 @@ def cutoff(fd, command, limit, port, log):
                 os._exit(0)
             if not data:
                 break
-    except Exception as e:          # whatever is wrong here, cut
-        say(f"rb cutoff: {e!r}")
-    cut(command, port, log)
+    except BaseException as e:      # whatever is wrong here, cut
+        reason = f" ({e!r})"
+    cut(fd, command, port, log, reason)
+
+
+def rename(name):
+    """Give this process a name and a command line of its own, so that killing the player by name spares it."""
+    with open("/proc/self/comm", "w") as f:
+        f.write(name)
+    with open("/proc/self/stat") as f:
+        start, end = map(int, f.read().rsplit(")", 1)[1].split()[45:47])
+    with open("/proc/self/cmdline", "rb") as f:
+        if not start or ctypes.string_at(start, end - start) != f.read():
+            return                  # not where the kernel keeps it
+    ctypes.memmove(start, name.encode()[:end - start - 1].ljust(end - start, b"\0"), end - start)
+
+
+def check_cut_command(command):
+    """Refuse to start if the cutoff could not work. Does not run the command."""
+    try:
+        words = shlex.split(command)
+    except ValueError as e:
+        raise RadioError(f"cannot read the cutoff command {command!r}: {e}") from None
+    if not words or not shutil.which(words[0]):
+        raise RadioError(f"cutoff command not found: {command}")
+    if words[:2] == ["sudo", "-n"]:
+        # A password typed a moment ago does not count for the cutoff: -k and a session of its own leave it out here too.
+        if subprocess.run(["sudo", "-k", "-n", "-l", *words[2:]], capture_output=True, start_new_session=True).returncode:
+            raise RadioError(f"no permission to run the cutoff command without a password: {command}")
 
 
 def real_time(priority):
@@ -218,7 +322,8 @@ class Cutoff:
         self.system = {k: v or "yes" for k, v in missing.items()}
         for k, v in missing.items():
             if v:
-                say(f"rb cutoff: WARNING: {k}: {v}. A busy computer can delay the signal and the cutoff. See docs/RB_PLAY.md")
+                print(f"rb cutoff: WARNING: {k}: {v}. A busy computer can delay the signal and the cutoff. "
+                      "See docs/RB_PLAY.md", file=sys.stderr, flush=True)
         signals = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
         old = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
         self.pid = os.fork()
@@ -226,6 +331,11 @@ class Cutoff:
             try:
                 os.close(self.w)
                 os.setsid()
+                _tellers.clear()            # their threads are not in this process
+                try:
+                    rename("rb_cutoff")
+                except (OSError, ValueError):
+                    pass
                 lock_memory()               # is not inherited; the priority is
                 for s in signals:
                     signal.signal(s, signal.SIG_IGN)
@@ -242,6 +352,7 @@ class Cutoff:
         os.set_blocking(self.w, False)      # a stopped cutoff must not block the player while keyed
         self.code = None
         self.state = "not armed"
+        self.beat_at = 0.0
 
     def poll(self):
         """True while the process is there and running."""
@@ -256,9 +367,9 @@ class Cutoff:
     def beat(self):
         try:
             os.write(self.w, b"k")
-            self.state = "armed"
+            self.state, self.beat_at = "armed", time.monotonic()
         except OSError as e:
-            raise RadioError("the cutoff process is gone") from e
+            raise RadioError("the cutoff process is gone, or has started to cut") from e
 
     def finish(self, unkeyed, meanwhile):
         """Release it if the radio is known to be unkeyed; otherwise the closed pipe makes it cut.
@@ -302,6 +413,7 @@ class LoadTest(rb_rx.Receiver):
         self.at_key_up = 0, 0               # packets received, and those that showed the key
         self.unkey_confirmed, self.unkey_reason = False, "not keyed"
         self.cut = self.unkey_at = self.unkey_utc = self.samples_after_cut = None
+        self.heard_at = 0.0                 # when samples last arrived
 
     now = staticmethod(time.monotonic)
 
@@ -311,6 +423,8 @@ class LoadTest(rb_rx.Receiver):
         while len(got) < 1000 and select.select([self.sock], [], [], wait)[0]:
             got.append(self.sock.recv(2048))
             wait = 0
+            if got[-1][:4] == b"\xef\xfe\x01\x06":
+                self.heard_at = time.monotonic()
         return got
 
     def send_keyed(self):
@@ -346,7 +460,7 @@ class LoadTest(rb_rx.Receiver):
             except TimeoutError:
                 p = b""
             if self.keep(p):
-                last_data = now
+                last_data = self.heard_at = now
             elif now - last_data > 1.0:
                 raise RadioError("no samples for 1 s")
 
@@ -365,10 +479,10 @@ class LoadTest(rb_rx.Receiver):
                 if now - start > QUIET / 2:
                     heard += len(got)
                     last = got[-1] if got else last
-                os.write(self.cut.w, b"k")
+                self.cut.beat()
                 for p in got:
                     self.keep(p)
-            except (OSError, KeyActive):    # nothing may break into the unkeying
+            except (OSError, RadioError, KeyActive):    # nothing may break into the unkeying
                 pass
         if not heard:
             self.unkey_reason = "no packets from the radio while unkeying"
@@ -392,6 +506,7 @@ class LoadTest(rb_rx.Receiver):
 
     def look_after_cut(self):
         """The cut command's exit code does not prove that the radio stopped. See if its samples did."""
+        before = self.heard_at > self.cut.beat_at - 0.1     # still arriving at the last beat the cutoff took
         seen, start = set(), time.monotonic()
         while (now := time.monotonic()) - start < 1:
             try:
@@ -401,7 +516,8 @@ class LoadTest(rb_rx.Receiver):
                 continue
             if now - start > 0.3:           # after what was still waiting in the socket
                 seen.update(p[i:i + 6] for p in got if p[:4] == b"\xef\xfe\x01\x06" for i in range(16, 520, 8))
-        self.samples_after_cut = "STILL ARRIVING" if len(seen) > 1 else "constant" if seen else "stopped"
+        self.samples_after_cut = "STILL ARRIVING" if len(seen) > 1 else "constant" if seen else \
+            "stopped" if before else "had stopped before the cut"
 
     def finish(self, unkeyed):
         """End the cutoff's work, and look at the radio if it had to cut."""
@@ -412,9 +528,16 @@ class LoadTest(rb_rx.Receiver):
     def cut_report(self):
         """The two facts about a cut, apart from each other."""
         text = f"cutoff {self.cut.state}; samples from the radio: {self.samples_after_cut}"
-        if self.cut.state != "fired" or self.samples_after_cut == "STILL ARRIVING":
+        if self.cut.state != "fired" or self.samples_after_cut not in ("stopped", "constant"):
             text += ". THE RADIO MAY STILL BE KEYED: SWITCH OFF ITS POWER"
         return text
+
+    def warn_unconfirmed(self, program):
+        """A cut has its own report."""
+        if self.unkey_at and not self.unkey_confirmed and not self.cut.used():
+            say(f"{program}: the end of the transmission is not confirmed: {self.unkey_reason}. Look at the second receiver "
+                "or the meter: if there still is a carrier, SWITCH OFF THE RADIO'S POWER")
+            wait_told(0.5)
 
     def run(self, out, log):
         self.out = out
@@ -478,8 +601,10 @@ def main():
 
     t, code = None, 0
     try:
+        rb_rx.hold_radio(a.port)
         warn_cut_command("rb_tx_load", a.cut_command)
         check_not_cut(a.port, a.restarted_after_cut)
+        check_cut_command(a.cut_command)
         t = LoadTest(a)
         radio = t.discover()
         with open(a.out, "wb") as out:
@@ -490,6 +615,8 @@ def main():
     except (RadioError, TransmitRefused, KeyActive, OSError) as e:
         print(f"rb_tx_load: {e}", file=sys.stderr)
         code = 2
+    if t and t.cut:
+        t.warn_unconfirmed("rb_tx_load")
     if t and t.cut and t.cut.used():
         print(f"rb_tx_load: {t.cut_report()}", file=sys.stderr)
         code = 5
