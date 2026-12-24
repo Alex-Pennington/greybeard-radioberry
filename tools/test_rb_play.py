@@ -381,6 +381,46 @@ class Parts(unittest.TestCase):
         h = 2 * h / h.sum() * np.exp(1j * np.pi * 3600 / 48000 * n)
         np.testing.assert_allclose(parts, np.convolve(x, h), atol=1e-9)
 
+    def test_padding_only_after_the_last_sample(self):
+        """The file packets hold the filtered signal without a break, whatever the length: only the last packet
+        is filled up, and their number is the one that planned_seconds counts."""
+        block, rng, silence = rb_play.BLOCK, np.random.default_rng(3), bytes(PACKET * 8)
+        lengths = (1, 111, 112, 125, PACKET, PACKET + 1, 1000, 100 * PACKET,                  # less than one block
+                   block - 1, block, block + 1, block + PACKET, 2 * block, 2 * block + 113)
+        with tempfile.TemporaryDirectory() as d:
+            for kind in ("wav", "ci16_le", "cf32_le"):
+                for n in lengths:
+                    with self.subTest(kind=kind, samples=n):
+                        v = rng.integers(-3000, 3000, (n, 1 if kind == "wav" else 2))
+                        path = os.path.join(d, "a.wav" if kind == "wav" else "a.iq")
+                        if kind == "wav":
+                            with wave.open(path, "wb") as w:
+                                w.setparams((1, 2, 48000, 0, "NONE", ""))
+                                w.writeframes(v.astype("<i2").tobytes())
+                        else:
+                            (v.astype("<i2") if kind == "ci16_le" else (v / 32768).astype("<f4")).tofile(path)
+                            with open(path + ".json", "w") as f:
+                                json.dump({"rate": 48000, "format": kind, "mirrored": False}, f)
+                        source = rb_play.Source(path)
+                        self.addCleanup(source.f.close)
+                        source.peak = source.gain = 1.0
+
+                        reader = rb_play.Reader(source)
+                        reader.run()                        # in this thread: the queue holds all of so short a file
+                        got = b"".join(rb_play.Player.payloads(types.SimpleNamespace(file_packets=0), reader))
+
+                        if kind == "wav":
+                            z = np.concatenate(list(source.blocks()))
+                        else:
+                            z = (v[:, 0] + 1j * v[:, 1]) / (32767 if kind == "ci16_le" else 32768)
+                        self.assertEqual(len(z), source.samples)
+                        want = rb_play.wire(np.pad(z, (0, -len(z) % PACKET)), 1.0)
+                        lead, tail = silence * (LEAD + FILL), silence * TAIL
+                        self.assertEqual((len(got) - len(lead) - len(tail)) // len(silence), len(want) // len(silence))
+                        self.assertTrue(got == lead + want + tail, "the signal in the packets is not the file's")
+                        self.assertAlmostEqual(rb_play.planned_seconds(source),
+                                               (len(want) // len(silence) + LEAD + TAIL) * rb_rx.EP2_PERIOD)
+
     def test_24_bit_wav(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "a.wav")
