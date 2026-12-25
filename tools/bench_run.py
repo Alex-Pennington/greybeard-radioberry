@@ -221,7 +221,8 @@ class Run:
             self.look()
             time.sleep(min(left, 0.1))
 
-    def start_recorder(self):
+    def recorder_source(self):
+        """Where the recorder gets its samples: the options for it, and its standard input."""
         a, source, stdin = self.a, [], subprocess.DEVNULL
         if a.rehearse and a.real_receiver:
             from rb_play_selftest import LoadRadio
@@ -235,6 +236,11 @@ class Run:
                       "--if-gain-reduction", str(a.if_gain_reduction)]
             for name, value in (("--antenna", a.antenna), ("--serial", a.serial)):
                 source += [name, value] if value else []
+        return source, stdin
+
+    def start_recorder(self):
+        a = self.a
+        source, stdin = self.recorder_source()
         with open(self.folder / "recorder.log", "w") as log:
             # A session of its own: Ctrl-C must reach this program first, so that the end of the last burst is recorded.
             self.recorder = subprocess.Popen(
@@ -337,13 +343,17 @@ class Run:
     def go_on(self, done):
         return f"{done} sent. To go on after the cause is found: the same command with --from {self.rows[done]['mode']}."
 
-    def stop_recorder(self):
+    def end_recorder(self):
+        """End the recorder and let it close its files. They are in the folder when this returns."""
         if self.recorder and self.recorder.poll() is None:
             self.recorder.send_signal(signal.SIGTERM)
             try:
                 self.recorder.wait(60)
             except subprocess.TimeoutExpired:
                 self.recorder.kill()
+
+    def stop_recorder(self):
+        self.end_recorder()
         for path in self.folder.glob("rx-*-run.json"):
             report = json.loads(path.read_text())
             say("recorder: " + ", ".join(f"{k} {report[k]}" for k in

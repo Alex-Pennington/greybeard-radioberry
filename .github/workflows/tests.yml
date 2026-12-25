@@ -28,3 +28,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/tmp" && chmod 1777 "$RUNNER_TEMP/tmp"
           docker run --rm --init --ulimit rtprio=20 --ulimit memlock=-1 --shm-size 256m --security-opt seccomp=unconfined \
             -v "$PWD:/work:ro" -v "$RUNNER_TEMP/tmp:/tmp" -w /work bookworm-tests .github/ci/run_tests.sh
+  # hours_run.py with its recorder on a second computer: a real ssh to the same machine and the fake SDRplay program.
+  two-computers:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -y -q openssh-server python3-numpy > /dev/null
+      - name: Rehearse over ssh, pause it, lose the connection, kill the runner, find the receiver busy
+        run: bash .github/ci/two_hosts.sh
