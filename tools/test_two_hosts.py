@@ -28,10 +28,10 @@ import test_hours_run  # noqa: E402
 #   cut-get  break off one copy       bad-get  damage one copy
 #   skew     seconds added to the other clock                                full     the other disk has 1 MB free
 SSH = r"""
-import json, os, select, shlex, subprocess, sys
+import glob, json, os, select, shlex, subprocess, sys
 d = os.environ["STUB_DIR"] + "/"
 def sends():
-    return os.path.exists(d + "calls") and "PLAYER" in open(d + "calls").read()
+    return glob.glob(d + "armed-*-key")         # the runner has seen that the player is about to key
 command = shlex.split(sys.argv[-1])
 what = command[2]
 open(d + "ssh", "a").write(json.dumps(sys.argv[1:]) + "\n")
@@ -78,7 +78,7 @@ sys.exit(p.wait())
 # The recorder on the other computer. Closes its files at SIGTERM. "gap": seconds from now of a gap, once. "die": end without
 # closing, once the player sends. RECORDED_S: the length it reports.
 RECORDER = r"""
-import datetime, hashlib, json, os, signal, sys, time
+import datetime, glob, hashlib, json, os, signal, sys, time
 d, stub = sys.argv[sys.argv.index("--out-dir") + 1], os.environ["STUB_DIR"]
 open(stub + "/recorder", "w").write(" ".join(sys.argv[1:]))
 base = d + "/rx-1"
@@ -102,7 +102,7 @@ if os.path.exists(stub + "/gap"):
     print("rx_record: GAP at sample 5, " + at.isoformat() + ": 480, injected", flush=True)
 while True:
     time.sleep(0.02)
-    if os.path.exists(stub + "/die") and os.path.exists(stub + "/calls") and "PLAYER" in open(stub + "/calls").read():
+    if os.path.exists(stub + "/die") and glob.glob(stub + "/armed-*-key"):
         os.unlink(stub + "/die")
         sys.exit(2)
 """
