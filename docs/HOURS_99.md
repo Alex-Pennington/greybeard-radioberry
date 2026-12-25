@@ -1,9 +1,11 @@
 # An unbroken hour in each of 99 modem modes
 
 `tools/hours_run.py` sends one unbroken transmission with 3,600 s of data in each mode of the [bench test](BENCH_99.md), over the same
-cable and attenuator, and records each. After each hour it waits until another program has copied the recording to a store.
+cable and attenuator, and records each. After each hour it waits until another program has copied the recording to a store. The SDRplay
+can be on the Pi, or [on a second computer](#the-sdrplay-on-a-second-computer).
 
-**Status: rehearsed in CI with a simulated radio, 20 s standing for the hour. It has not run on a Pi, and nothing has been transmitted with it.**
+**Status:** hours have run on a Pi with the SDRplay on the same Pi. The second computer is rehearsed in CI only, with a simulated radio, a
+fake SDRplay and 20 s standing for the hour.
 
 ## Where the hour comes from
 
@@ -62,10 +64,102 @@ For each mode the runner:
 The folder holds the recording with its sidecars, `sent.jsonl` (the schedule, one line; seed and bytes are `null` because the data is in the file), the player's and the
 recorder's logs, `MODE.bin`, and `hour.json`, the line of the manifest.
 
+## The SDRplay on a second computer
+
+Below, `PI` sends and `RECORDER` has the SDRplay. The recorder is the same `tools/rx_record.py`. The runner on PI starts
+[`tools/rec_host.py`](../tools/rec_host.py) on RECORDER over ssh. PI keeps the timers, the player and the run.
+
+### What RECORDER needs
+
+- Linux, Python 3.11 or later, NumPy.
+- The SDRplay API and its service, installed by hand: [SDRPLAY.md](SDRPLAY.md#install).
+- From this repository, in one `tools` folder of the same commit as on PI: `rec_host.py`, `rx_record.py`, `rb_rx.py` and
+  `sdrplay/build/sdrplay_iq`. A clone and `make -C tools/sdrplay` give all four.
+- An ssh server, and a login for the user of the runner with a key that asks for nothing. The runner changes no ssh setting.
+- Room for one hour: 5.2 GB free. The files of an hour are deleted there after PI has them.
+- A clock set from a time server, as on PI.
+- It must not sleep or restart during the test.
+
+### Prepare
+
+On RECORDER:
+
+```
+sudo apt-get install -y git make gcc python3-numpy openssh-server
+git clone https://github.com/Alex-Pennington/greybeard-radioberry
+make -C greybeard-radioberry/tools/sdrplay
+mkdir sdr-test
+python3 greybeard-radioberry/tools/rx_record.py --source sdrplay --freq 10000000 --out-dir sdr-test --seconds 10
+```
+
+The last command shows that the receiver works. Delete the folder `sdr-test`. On PI, as the user who runs the runner:
+
+```
+ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519      # only if there is no key
+ssh-copy-id USER@RECORDER
+ssh -o BatchMode=yes USER@RECORDER true               # must say nothing
+```
+
+### Run
+
+Add three options to the [commands above](#run). A rehearsal also needs `--real-receiver`.
+
+```
+R="--recorder-host USER@RECORDER --recorder-tools greybeard-radioberry/tools --recorder-dir hours-recorder"
+~/tools/hours_run.py $S --rehearse --real-receiver --dummy-load-confirmed --tx-freq 10000000 --out-dir ~/rehearsal --modes 600S $R
+~/tools/hours_run.py $S --transmit --dummy-load-confirmed --tx-freq 10000000 --out-dir ~/bench --antenna A --transfer-state DIR $R
+```
+
+The two folders are on RECORDER. Give them from the home folder of its user, or from `/`. Do not use `~`: the shell of PI would put in
+its own home folder. `--antenna`, `--serial`, `--lna-state` and `--if-gain-reduction` apply to the receiver on RECORDER. A run that
+began with one computer goes on with two: give the same `--out-dir`. In the [service](#as-a-service), add the three options to
+`HOURS_RUN_ARGS`; the key and `known_hosts` are those of the service's user.
+
+### What happens
+
+For each hour the runner:
+
+1. checks on RECORDER the free space, the needed files, and that no recorder and no other user of the receiver is there. It stops no
+   program there;
+2. measures the difference of the two clocks over ssh, and stops if offset plus uncertainty is more than 0.1 s;
+3. starts the recorder and waits until it writes samples;
+4. sends the hour, as with one computer;
+5. ends the recorder, measures the clocks again, copies the files into the folder of the hour, checks each recording against the
+   SHA-256 in its sidecar, and then deletes the files on RECORDER. The run report appears in the folder last.
+
+`clock.json` in the folder holds the two measurements. The times of the recorder are put on the clock of PI before they are compared
+with the transmission. The 0.2 s margin grows by the uncertainty and by half of the change between the two measurements. The recording
+must also cover the whole transmission.
+
+### When something fails
+
+| Event | What happens |
+|---|---|
+| The network stops for less than about 2 minutes | The hour goes on |
+| The connection is lost | The player unkeys and the runner stops, as when a recorder ends. RECORDER ends its recorder and closes the files, at the latest 3 minutes after it last heard from PI |
+| The runner is stopped or killed | RECORDER ends its recorder in the same way |
+| The recorder ends by itself, for example on a full disk | The player unkeys and the runner stops |
+| The copy fails, or a SHA-256 differs | The files stay on RECORDER. The runner stops |
+
+**After each of these, the same command** first fetches what is left on RECORDER, then goes on. A whole hour is not sent again. A
+file `--out-dir/.on-recorder/NAME` marks an hour that is not fetched; delete it only to give that recording up. A recorder that was
+killed leaves files that end in `.part`. They have no SHA-256, so they stay on RECORDER in `hours-recorder/NAME`: delete them by hand.
+
+### Not proven
+
+- Nothing with two real computers: no real network, no Pi, no real SDRplay on the second computer. CI uses one machine for both.
+- A network that is down for minutes. CI stops the ssh client for 10 s, ends the connection, and tests the 3 minute limit with a
+  shorter one.
+- How long the copy of an hour (1.7 GB and more) takes on the Pi's network. It runs after the hour, during the rest.
+- The clock check with a real offset. CI puts the offset in.
+- Whether the check for other users of the receiver sees every SDR program. The SDRplay API gives a receiver to one program only, so a
+  recording cannot start beside another one.
+
 ## What does not count
 
 - **Underruns** (player's exit code 6, and its cutoff was not needed): the hour is broken.
-- **A gap in the recording inside the transmission**, or less than 0.2 s from it. A gap elsewhere is only told.
+- **A gap in the recording inside the transmission**, or less than 0.2 s from it (a little more [with two
+  computers](#what-happens)). A gap elsewhere is only told.
 - A recording that the recorder did not close, for example after a power failure.
 
 The reason is in `not-counted.jsonl` in the folder, except after a power failure. The mode is then sent again, at most twice; after the third time the runner stops. At
@@ -91,7 +185,7 @@ required; without it a rehearsal does not wait.
 
 ## As a service
 
-A lost ssh connection ends a command, but not a service. Once: change the user and the folder in [`tools/hours-run.service`](../tools/hours-run.service), copy it to
+A lost ssh connection to the Pi ends a command, but not a service. Once: change the user and the folder in [`tools/hours-run.service`](../tools/hours-run.service), copy it to
 `/etc/systemd/system/` and run `sudo systemctl daemon-reload`. Then:
 
 ```
@@ -110,6 +204,7 @@ the air. **All 99 modes take about 110 hours, 4.6 days** (calculated), and longe
 The copy runs during the rest.
 
 - Recording: 480 kB/s, 1.73 GB per hour of signal, 171 GB for all 99. The runner wants room for the next hour and 3 GB more, or it stops.
+  With a second computer it wants this room on both.
 - Signals: 34 GB.
 
 ## What the live receivers do with a whole hour
@@ -132,7 +227,7 @@ So a serial mode's hour does not fit into the memory of a Pi 4 with 1 GB, and 75
 
 ## Not proven
 
-- Everything on a Pi and with the real radio, above all an hour without an underrun. The longest transmission so far is 50 s.
+- Every mode on a Pi and with the real radio.
 - How long the player's check of an hour takes on the Pi. The runner allows a quarter of the file's length, and prints the time.
 - The temperature of the radio at this share of time on the air.
 - What the radio does if the whole Pi hangs while it is keyed. The player's cutoff and the timers are on the Pi.
