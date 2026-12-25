@@ -81,7 +81,7 @@ RECORDER = r"""
 import datetime, hashlib, json, os, signal, sys, time
 d, stub = sys.argv[sys.argv.index("--out-dir") + 1], os.environ["STUB_DIR"]
 open(stub + "/recorder", "w").write(" ".join(sys.argv[1:]))
-base = d + "/rx-20260101T000000Z"
+base = d + "/rx-1"
 data = os.urandom(100000)
 start = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=1)
 def write(path, value):
@@ -138,7 +138,8 @@ class TwoHosts(unittest.TestCase):
         return ["--recorder-host", "RECORDER", "--recorder-tools", str(self.tools), "--recorder-dir", str(self.kept)]
 
     def go(self, *extra, **how):
-        return self.go_there(*self.options(), *extra, **how)
+        # A short time for the transfer: a test that goes wrong must fail, not wait for hours.
+        return self.go_there("--transfer-hours", "0.02", *self.options(), *extra, **how)
 
     def no_recorder_is_left(self):
         end = time.monotonic() + 10
@@ -156,9 +157,9 @@ class TwoHosts(unittest.TestCase):
         return sorted(self.out.glob(f"hours-*-{mode}"))
 
     def assert_complete(self, folder):
-        data = folder / "rx-20260101T000000Z-00000.cs24_32"
+        data = folder / "rx-1-00000.cs24_32"
         self.assertTrue(rec_link.right(data, Path(f"{data}.json")), folder)
-        report = folder / "rx-20260101T000000Z-run.json"
+        report = folder / "rx-1-run.json"
         json.loads(report.read_text())
         self.assertEqual(list(folder.glob("*.part")), [])
         for other in folder.iterdir():                  # the run report came last
@@ -273,7 +274,7 @@ class TwoHosts(unittest.TestCase):
         self.assertEqual(self.armed(), ["key"])
         self.assertIn("did not close these files", out)
         name = self.folders()[0].name
-        self.assertEqual([p.name for p in (self.kept / name).iterdir()], ["rx-20260101T000000Z-00000.cs24_32.part"])
+        self.assertEqual([p.name for p in (self.kept / name).iterdir()], ["rx-1-00000.cs24_32.part"])
         self.assertEqual(self.markers(), [])
         next(self.d.glob("armed-*")).unlink()
         self.assertEqual(self.go("--modes", "75S")[0], 0)
@@ -287,7 +288,7 @@ class TwoHosts(unittest.TestCase):
         folder = self.folders()[0]
         self.assertEqual(list(folder.glob("rx-*-run.json")), [])
         self.assertEqual((self.there(), self.markers()), ([folder.name], [folder.name]))
-        self.assertTrue((self.kept / folder.name / "rx-20260101T000000Z-00000.cs24_32").exists())
+        self.assertTrue((self.kept / folder.name / "rx-1-00000.cs24_32").exists())
         code, out = self.go(how="--plan")
         self.assertIn(f"is fetched first: {folder.name}", out)
         code, out = self.go("--modes", "75S")
@@ -325,7 +326,7 @@ class TwoHosts(unittest.TestCase):
         self.no_recorder_is_left()
         first = self.folders()[0]
         self.assertEqual(self.there(), [first.name])
-        self.assertTrue((self.kept / first.name / "rx-20260101T000000Z-run.json").exists())
+        self.assertTrue((self.kept / first.name / "rx-1-run.json").exists())
         code, out = self.go("--modes", "75S")
         self.assertEqual((code, len(self.played())), (0, 2), out)
         self.assert_complete(first)
@@ -344,21 +345,21 @@ class TwoHosts(unittest.TestCase):
     def test_silence_ends_the_recorder(self):
         p, folder = self.start_by_hand("2")             # the connection stays open and says nothing
         self.assertEqual(p.wait(20), 0)
-        self.assertTrue((folder / "rx-20260101T000000Z-run.json").exists())
+        self.assertTrue((folder / "rx-1-run.json").exists())
         self.assertIn("nothing was heard", p.stdout.read())
 
     def test_the_end_of_the_connection_ends_the_recorder(self):
         p, folder = self.start_by_hand("60")
         p.stdin.close()
         self.assertEqual(p.wait(20), 0)
-        self.assertTrue((folder / "rx-20260101T000000Z-run.json").exists())
+        self.assertTrue((folder / "rx-1-run.json").exists())
 
     def test_the_recorder_does_not_outlive_a_killed_rec_host(self):
         p, folder = self.start_by_hand("60")
         p.kill()
         p.wait()
         self.no_recorder_is_left()
-        self.assertTrue((folder / "rx-20260101T000000Z-run.json").exists())
+        self.assertTrue((folder / "rx-1-run.json").exists())
 
     def test_only_files_of_an_hour_can_be_named(self):
         for command in (["delete", str(self.kept), "hours-20260101T000000_000000-75S", "../x"],
