@@ -175,12 +175,14 @@ def fetch(link, folder, marker):
                 sidecar.unlink()
                 raise Fault(f"{name}: {file} does not have the SHA-256 of its sidecar")
             verified.append(file)
+        kept = [f for f in files if f.endswith(".part") or f in data and f not in verified]
+        if kept:
+            kept, reports = kept + reports, []      # a run report must not stand for files that are not here
         for file in reports:
             if not (folder / file).exists():
                 part = copy(file)
                 json.loads(part.read_text())
                 os.replace(part, folder / file)             # last: the folder is now complete
-        kept = [f for f in files if f.endswith(".part") or f in data and f not in verified]
         link.ask("delete", link.folder, name, *[f for f in files if f not in kept])
     except (Fault, OSError, ValueError) as e:
         raise Fault(f"{name} is not fetched whole: {e}. What is not deleted stays on the recorder host; the same command fetches it") from e

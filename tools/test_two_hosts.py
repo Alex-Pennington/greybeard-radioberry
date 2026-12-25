@@ -91,6 +91,8 @@ def write(path, value):
 def end(*_):
     os.rename(base + "-00000.cs24_32.part", base + "-00000.cs24_32")
     write(base + "-00000.cs24_32.json", {"sha256": hashlib.sha256(data).hexdigest()})
+    if os.environ.get("NOT_CLOSED"):
+        open(base + "-00001.cs24_32.part", "wb").write(data)
     write(base + "-run.json", {"start_utc": start.isoformat(), "seconds": float(os.environ.get("RECORDED_S", 3600))})
     print("rx_record: closed", flush=True)
     sys.exit(0)
@@ -314,6 +316,16 @@ class TwoHosts(unittest.TestCase):
             code, out = self.go("--modes", "75S")
         self.assertEqual((code, len(self.played())), (3, 3), out)
         self.assertIn("does not cover the whole transmission", out)
+
+    def test_a_report_with_a_file_that_was_not_closed_does_not_count(self):
+        with mock.patch.dict(os.environ, NOT_CLOSED="1"):
+            code, out = self.go("--modes", "75S")
+        self.assertEqual((code, len(self.played())), (3, 3), out)
+        self.assertIn("did not close these files", out)
+        for folder in self.folders():
+            self.assertEqual(list(folder.glob("rx-*-run.json")), [])
+            self.assertEqual(sorted(p.name for p in (self.kept / folder.name).iterdir()), ["rx-1-00001.cs24_32.part", "rx-1-run.json"])
+        self.assertEqual(self.markers(), [])
 
     def test_a_signal_to_the_runner(self):
         threading.Timer(3, os.kill, (os.getpid(), signal.SIGTERM)).start()

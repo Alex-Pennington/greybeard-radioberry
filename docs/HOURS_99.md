@@ -143,7 +143,8 @@ must also cover the whole transmission.
 
 **After each of these, the same command** first fetches what is left on RECORDER, then goes on. A whole hour is not sent again. A
 file `--out-dir/.on-recorder/NAME` marks an hour that is not fetched; delete it only to give that recording up. A recorder that was
-killed leaves files that end in `.part`. They have no SHA-256, so they stay on RECORDER in `hours-recorder/NAME`: delete them by hand.
+killed leaves files that end in `.part`. They have no SHA-256, so they stay on RECORDER in `hours-recorder/NAME`: delete them by hand. Such
+an hour has no run report on PI, so it is sent again.
 
 ### Not proven
 
