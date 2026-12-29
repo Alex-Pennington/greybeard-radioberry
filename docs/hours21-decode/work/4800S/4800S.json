@@ -1,0 +1,21 @@
+{
+ "how": "transmit",
+ "file": "4800S.wav",
+ "mode": "4800S",
+ "receiver": "serial",
+ "tool_mode": "4800S",
+ "bytes": 2160000,
+ "samples": 172831050,
+ "length_s": 3600.647,
+ "sha256": "cf4aa2617cebb2b56f1f52cee264de9fd9100f921a329806804e806320946862",
+ "table_snr_db": 17,
+ "schema": "hour/1",
+ "number": 13,
+ "bps": 4800,
+ "data_s": 3600.0,
+ "payload": "4800S.bin",
+ "payload_sha256": "ab553bdb8dfa8b672a41a2663c3741af308b1fc41a46598f4a4d56e21e8b0a87",
+ "pattern": "2047-bit test pattern of ITU-T O.153, x^11 + x^9 + 1: a shift register of 11 stages, all ones at the start; the output is stage 11; stages 9 and 11 added modulo 2 go into stage 1",
+ "bit_order": "in each byte of the payload file the lowest bit is sent first",
+ "modem_commit": "60b761e02412290ef3103170ef14234890f1d859"
+}

@@ -1,0 +1,1 @@
+{"mode": "C4800US", "problems": [], "manifest_mismatch": [], "payload_ok": true, "audio_s": 3674.8014583333334, "run": {"seconds": 3674.801, "gap_count": 0, "overloads": 0, "clipped_samples": 0, "drift_ppm": 0.79}}

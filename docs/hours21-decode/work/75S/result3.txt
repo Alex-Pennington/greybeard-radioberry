@@ -1,0 +1,1 @@
+EXACT {"mode": "75S", "data_s": 3600.0, "bits": 270000, "found": "75S", "bursts": 1, "eom": true, "bits_received": 270000, "wrong": 0, "missing": 0, "extra": 0, "slip": null, "receiver_mib": 7322, "receiver_cpu_s": 330, "wall_s": 261}

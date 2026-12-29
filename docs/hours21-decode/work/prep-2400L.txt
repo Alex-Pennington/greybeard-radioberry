@@ -1,0 +1,1 @@
+{"mode": "2400L", "problems": [], "manifest_mismatch": [], "payload_ok": true, "audio_s": 3685.477104166667, "run": {"seconds": 3685.477, "gap_count": 0, "overloads": 0, "clipped_samples": 0, "drift_ppm": -6.11}}

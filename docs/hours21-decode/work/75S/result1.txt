@@ -1,0 +1,1 @@
+NOT EXACT {"mode": "75S", "data_s": 3600.0, "bits": 270000, "failed": "stream path: the DTE socket went down: [Errno 104] Connection reset by peer", "receiver_mib": 2857, "receiver_cpu_s": 178, "wall_s": 94}

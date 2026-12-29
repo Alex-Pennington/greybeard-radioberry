@@ -1,0 +1,1 @@
+EXACT {"mode": "C3200US", "data_s": 3600.0, "bits": 11520000, "found": "3200US", "bursts": 1, "eom": true, "bits_received": 11520000, "wrong": 0, "missing": 0, "extra": 0, "slip": null, "receiver_mib": 1749, "receiver_cpu_s": 349, "wall_s": 349}

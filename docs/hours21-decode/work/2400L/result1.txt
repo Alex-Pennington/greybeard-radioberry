@@ -1,0 +1,1 @@
+EXACT {"mode": "2400L", "data_s": 3600.0, "bits": 8640000, "found": "2400L", "bursts": 1, "eom": true, "bits_received": 8640000, "wrong": 0, "missing": 0, "extra": 0, "slip": null, "receiver_mib": 1343, "receiver_cpu_s": 1064, "wall_s": 990}

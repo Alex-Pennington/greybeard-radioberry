@@ -1,0 +1,8 @@
+m110_lan: ready: tcp 43235, rci 43236, udp 43237, tx 600S 600 bps blocking factor 360
+m110_lan: tcp: DTE connected, round trip 0 ms
+m110_lan: rx: input ended after 3680.04 s of audio
+m110_lan: rx: carrier detected, 75S 75 bps, blocking factor 45
+m110_lan: rx: preamble sync at 69.16 s of input: 75S, correlation 0.97; burst 1; level 53.1 dB over the noise before it
+m110_lan: rx: burst 1 preamble read D1 7 47.0:1, D2 5 47.5:1, 1 frame(s)
+[RX PREAMBLE] common_corr=0.993 acc=100.0% foff=+9.43 Hz D1=7 (1.000, 2nd D5 0.005) D2=5 (1.000, 2nd D7 0.006) count=4,4,6 (1.000/0.006 1.000/0.005 1.000/0.006) countdown_raw=2 countdown=2 mode=M75NS
+m110_lan: rx: burst 1 ends at 3674.16 s of input (signal gone), 3605.25 s long

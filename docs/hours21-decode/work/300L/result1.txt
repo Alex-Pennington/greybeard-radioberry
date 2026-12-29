@@ -1,0 +1,1 @@
+EXACT {"mode": "300L", "data_s": 3600.0, "bits": 1080000, "found": "300L", "bursts": 1, "eom": true, "bits_received": 1080000, "wrong": 0, "missing": 0, "extra": 0, "slip": null, "receiver_mib": 1342, "receiver_cpu_s": 959, "wall_s": 882}

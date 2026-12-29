@@ -1,0 +1,1 @@
+NOT EXACT {"mode": "600S", "data_s": 3600.0, "bits": 2160000, "found": "600S", "bursts": 1, "eom": true, "bits_received": 735480, "wrong": 0, "missing": 1424520, "extra": 0, "slip": {"offset_bits": 0, "ber_at_offset": 0.0}, "receiver_mib": 3828, "receiver_cpu_s": 332, "wall_s": 262}

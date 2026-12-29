@@ -1,0 +1,1 @@
+{"mode": "1200L", "problems": [], "manifest_mismatch": [], "payload_ok": true, "audio_s": 3685.92, "run": {"seconds": 3685.92, "gap_count": 0, "overloads": 0, "clipped_samples": 0, "drift_ppm": -2.58}}

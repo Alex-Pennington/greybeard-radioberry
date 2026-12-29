@@ -1,0 +1,1 @@
+{"mode": "300S", "problems": [], "manifest_mismatch": [], "payload_ok": true, "audio_s": 3676.023291666667, "run": {"seconds": 3676.023, "gap_count": 0, "overloads": 0, "clipped_samples": 0, "drift_ppm": -0.75}}

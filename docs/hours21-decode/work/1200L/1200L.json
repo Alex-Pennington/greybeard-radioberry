@@ -1,0 +1,21 @@
+{
+ "how": "transmit",
+ "file": "1200L.wav",
+ "mode": "1200L",
+ "receiver": "serial",
+ "tool_mode": "1200L",
+ "bytes": 540000,
+ "samples": 173261088,
+ "length_s": 3609.606,
+ "sha256": "7bee7df70958a5ee95c1aae644c3b8a7ee23581240d4ebd95fa86947cffe4348",
+ "table_snr_db": 11,
+ "schema": "hour/1",
+ "number": 10,
+ "bps": 1200,
+ "data_s": 3600.0,
+ "payload": "1200L.bin",
+ "payload_sha256": "f7dc8a42d0220a24871d5162915c15c6a0596d76709d5ba3fd533605160dfe3f",
+ "pattern": "2047-bit test pattern of ITU-T O.153, x^11 + x^9 + 1: a shift register of 11 stages, all ones at the start; the output is stage 11; stages 9 and 11 added modulo 2 go into stage 1",
+ "bit_order": "in each byte of the payload file the lowest bit is sent first",
+ "modem_commit": "60b761e02412290ef3103170ef14234890f1d859"
+}

@@ -1,0 +1,1 @@
+NOT EXACT {"mode": "75L", "data_s": 3600.0, "bits": 270000, "failed": "stream path: the DTE socket went down: modem closed the data socket", "receiver_mib": 3876, "receiver_cpu_s": 229, "wall_s": 145}
