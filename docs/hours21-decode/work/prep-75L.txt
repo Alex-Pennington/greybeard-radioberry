@@ -1,0 +1,1 @@
+{"mode": "75L", "problems": [], "manifest_mismatch": [], "payload_ok": true, "audio_s": 3684.6371041666666, "run": {"seconds": 3684.637, "gap_count": 0, "overloads": 0, "clipped_samples": 0, "drift_ppm": -0.75}}

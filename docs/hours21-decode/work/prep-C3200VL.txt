@@ -1,0 +1,1 @@
+{"mode": "C3200VL", "problems": [], "manifest_mismatch": [], "payload_ok": true, "audio_s": 3681.8797291666665, "run": {"seconds": 3681.88, "gap_count": 0, "overloads": 0, "clipped_samples": 0, "drift_ppm": 1.77}}

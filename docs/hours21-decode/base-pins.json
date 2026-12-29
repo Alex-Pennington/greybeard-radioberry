@@ -1,0 +1,19 @@
+{
+ "bundle": {
+  "sha256": "69996bf93659ed3a56d760a82fb093c81ece558509ce2ab075d08a284ec339dc",
+  "bytes": 22970620,
+  "files": 398,
+  "unpacked_bytes": 71721459
+ },
+ "architecture": "x86_64",
+ "binaries": {
+  "build/bM/bin/modem_tx_wav": "a2b6c3dd903345baa415b0302050d06c66dc803c99c408e8ea2e4f74b54e814a",
+  "build/bM/bin/m110a_rx": "97583136469049ba011da965955db2e6d19aaae65304aaf6d849d55f619bb0d3",
+  "build/bM/bin/m110d_tx": "0946394dfa1fa5c373eadb0f1f294329dd45aa083de2daa62630fb3ed080838f",
+  "build/bM/bin/m110d_rx": "2589a3aa0338ebb3e8dea4ad5030c7a0be9d5d7faf1e73b343fb6cc26a6ff4ca",
+  "build/bM/bin/m110_lan": "d61b7d3acec8ab3ee117a4582df9bfb8b87c4cb6220079139f3ebc51a62a9e10",
+  "build/dsp/appc_tx": "c0e262c92a8953295991a81a1f63abec85561e15d9d66282b9eb93112fda7389",
+  "build/dsp/appc_rx": "2b03e66ecac53c8ac263270fb4455d7cc784d59dba3b08738077f60b41ddb6a2",
+  "build/conformance/m110d_chan": "348edcd281748baa1c1c278f68d9dfd39be0177693e86e542aa05c96ca49e2ea"
+ }
+}

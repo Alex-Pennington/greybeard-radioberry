@@ -1,0 +1,1 @@
+NOT EXACT {"mode": "1200S", "data_s": 3600.0, "bits": 4320000, "found": "1200S", "bursts": 1, "eom": true, "bits_received": 4266000, "wrong": 0, "missing": 54000, "extra": 0, "slip": null, "receiver_mib": 3791, "receiver_cpu_s": 386, "wall_s": 317}

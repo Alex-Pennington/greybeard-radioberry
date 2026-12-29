@@ -1,0 +1,1 @@
+EXACT {"mode": "600L", "data_s": 3600.0, "bits": 2160000, "found": "600L", "bursts": 1, "eom": true, "bits_received": 2160000, "wrong": 0, "missing": 0, "extra": 0, "slip": null, "receiver_mib": 1342, "receiver_cpu_s": 951, "wall_s": 873}

@@ -1,0 +1,21 @@
+{
+ "how": "transmit",
+ "file": "2400S.wav",
+ "mode": "2400S",
+ "receiver": "serial",
+ "tool_mode": "2400S",
+ "bytes": 1080000,
+ "samples": 172857888,
+ "length_s": 3601.206,
+ "sha256": "8b68c551f61bacec66de93840f5a6c577990307fa583f0458dc31407a4f38c0c",
+ "table_snr_db": 10,
+ "schema": "hour/1",
+ "number": 11,
+ "bps": 2400,
+ "data_s": 3600.0,
+ "payload": "2400S.bin",
+ "payload_sha256": "2fe00dfec61c81f5c30624f79fef43f418ebc91be6871492bd1f6b18b76ed1e7",
+ "pattern": "2047-bit test pattern of ITU-T O.153, x^11 + x^9 + 1: a shift register of 11 stages, all ones at the start; the output is stage 11; stages 9 and 11 added modulo 2 go into stage 1",
+ "bit_order": "in each byte of the payload file the lowest bit is sent first",
+ "modem_commit": "60b761e02412290ef3103170ef14234890f1d859"
+}

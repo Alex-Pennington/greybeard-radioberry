@@ -1,0 +1,285 @@
+{
+ "folder": "hours-20261225T072415_751027-C3200M",
+ "mode": "C3200M",
+ "problems": [],
+ "manifest_files": 35,
+ "manifest_mismatch": [],
+ "files_not_in_manifest": [],
+ "payload_sha256": "2ff3fc7716aa4e9bf2bc1cad516cd34362a6c64afea7c07324278f50801bdda5",
+ "payload_sha_ok": true,
+ "sidecars": {
+  "cs24_32": [
+   {
+    "file": "rx-20261225T072416Z-00000.cs24_32",
+    "first_sample": 0,
+    "samples": 28800000,
+    "rate": 48000,
+    "sha_ok": true,
+    "gaps": 0,
+    "clipped": 0,
+    "start_utc": "2026-12-25T07:24:16.916389+00:00",
+    "clock": {
+     "synchronised": true,
+     "measured_over_s": 594.951,
+     "drift_s": -0.0005,
+     "drift_ppm": -0.87,
+     "clock_steps_s": 0.0
+    }
+   },
+   {
+    "file": "rx-20261225T072416Z-00001.cs24_32",
+    "first_sample": 28800000,
+    "samples": 28800000,
+    "rate": 48000,
+    "sha_ok": true,
+    "gaps": 0,
+    "clipped": 0,
+    "start_utc": "2026-12-25T07:34:16.950008+00:00",
+    "clock": {
+     "synchronised": true,
+     "measured_over_s": 1194.94,
+     "drift_s": 0.0096,
+     "drift_ppm": 8.05,
+     "clock_steps_s": 0.0
+    }
+   },
+   {
+    "file": "rx-20261225T072416Z-00002.cs24_32",
+    "first_sample": 57600000,
+    "samples": 28800000,
+    "rate": 48000,
+    "sha_ok": true,
+    "gaps": 0,
+    "clipped": 0,
+    "start_utc": "2026-12-25T07:44:16.920127+00:00",
+    "clock": {
+     "synchronised": true,
+     "measured_over_s": 1794.964,
+     "drift_s": -0.014,
+     "drift_ppm": -7.79,
+     "clock_steps_s": 0.0
+    }
+   },
+   {
+    "file": "rx-20261225T072416Z-00003.cs24_32",
+    "first_sample": 86400000,
+    "samples": 28800000,
+    "rate": 48000,
+    "sha_ok": true,
+    "gaps": 0,
+    "clipped": 0,
+    "start_utc": "2026-12-25T07:54:16.963348+00:00",
+    "clock": {
+     "synchronised": true,
+     "measured_over_s": 2394.938,
+     "drift_s": 0.012,
+     "drift_ppm": 5.01,
+     "clock_steps_s": 0.0
+    }
+   },
+   {
+    "file": "rx-20261225T072416Z-00004.cs24_32",
+    "first_sample": 115200000,
+    "samples": 28800000,
+    "rate": 48000,
+    "sha_ok": true,
+    "gaps": 0,
+    "clipped": 0,
+    "start_utc": "2026-12-25T08:04:16.937346+00:00",
+    "clock": {
+     "synchronised": true,
+     "measured_over_s": 2994.97,
+     "drift_s": -0.0195,
+     "drift_ppm": -6.51,
+     "clock_steps_s": 0.0
+    }
+   },
+   {
+    "file": "rx-20261225T072416Z-00005.cs24_32",
+    "first_sample": 144000000,
+    "samples": 28800000,
+    "rate": 48000,
+    "sha_ok": true,
+    "gaps": 0,
+    "clipped": 0,
+    "start_utc": "2026-12-25T08:14:16.928918+00:00",
+    "clock": {
+     "synchronised": true,
+     "measured_over_s": 3594.949,
+     "drift_s": 0.0008,
+     "drift_ppm": 0.23,
+     "clock_steps_s": 0.0
+    }
+   },
+   {
+    "file": "rx-20261225T072416Z-00006.cs24_32",
+    "first_sample": 172800000,
+    "samples": 3654982,
+    "rate": 48000,
+    "sha_ok": true,
+    "gaps": 0,
+    "clipped": 0,
+    "start_utc": "2026-12-25T08:24:16.948686+00:00",
+    "clock": {
+     "synchronised": true,
+     "measured_over_s": 3671.085,
+     "drift_s": 0.0107,
+     "drift_ppm": 2.92,
+     "clock_steps_s": 0.0
+    }
+   }
+  ],
+  "wav": [
+   {
+    "file": "rx-20261225T072416Z-00000.wav",
+    "first_sample": 0,
+    "samples": 28800000,
+    "rate": 48000,
+    "sha_ok": true,
+    "gaps": 0,
+    "clipped": 0,
+    "start_utc": "2026-12-25T07:24:16.926581+00:00",
+    "clock": {
+     "synchronised": true,
+     "measured_over_s": 595.011,
+     "drift_s": -0.0109,
+     "drift_ppm": -18.29,
+     "clock_steps_s": 0.0
+    }
+   },
+   {
+    "file": "rx-20261225T072416Z-00001.wav",
+    "first_sample": 28800000,
+    "samples": 28800000,
+    "rate": 48000,
+    "sha_ok": true,
+    "gaps": 0,
+    "clipped": 0,
+    "start_utc": "2026-12-25T07:34:16.980702+00:00",
+    "clock": {
+     "synchronised": true,
+     "measured_over_s": 1194.981,
+     "drift_s": 0.019,
+     "drift_ppm": 15.9,
+     "clock_steps_s": 0.0
+    }
+   },
+   {
+    "file": "rx-20261225T072416Z-00002.wav",
+    "first_sample": 57600000,
+    "samples": 28800000,
+    "rate": 48000,
+    "sha_ok": true,
+    "gaps": 0,
+    "clipped": 0,
+    "start_utc": "2026-12-25T07:44:16.950432+00:00",
+    "clock": {
+     "synchronised": true,
+     "measured_over_s": 1795.024,
+     "drift_s": -0.0242,
+     "drift_ppm": -13.49,
+     "clock_steps_s": 0.0
+    }
+   },
+   {
+    "file": "rx-20261225T072416Z-00003.wav",
+    "first_sample": 86400000,
+    "samples": 28800000,
+    "rate": 48000,
+    "sha_ok": true,
+    "gaps": 0,
+    "clipped": 0,
+    "start_utc": "2026-12-25T07:54:16.913398+00:00",
+    "clock": {
+     "synchronised": true,
+     "measured_over_s": 2394.998,
+     "drift_s": 0.0018,
+     "drift_ppm": 0.74,
+     "clock_steps_s": 0.0
+    }
+   },
+   {
+    "file": "rx-20261225T072416Z-00004.wav",
+    "first_sample": 115200000,
+    "samples": 28800000,
+    "rate": 48000,
+    "sha_ok": true,
+    "gaps": 0,
+    "clipped": 0,
+    "start_utc": "2026-12-25T08:04:16.947579+00:00",
+    "clock": {
+     "synchronised": true,
+     "measured_over_s": 2994.99,
+     "drift_s": 0.0102,
+     "drift_ppm": 3.41,
+     "clock_steps_s": 0.0
+    }
+   },
+   {
+    "file": "rx-20261225T072416Z-00005.wav",
+    "first_sample": 144000000,
+    "samples": 28800000,
+    "rate": 48000,
+    "sha_ok": true,
+    "gaps": 0,
+    "clipped": 0,
+    "start_utc": "2026-12-25T08:14:16.939155+00:00",
+    "clock": {
+     "synchronised": true,
+     "measured_over_s": 3595.01,
+     "drift_s": -0.0096,
+     "drift_ppm": -2.66,
+     "clock_steps_s": 0.0
+    }
+   },
+   {
+    "file": "rx-20261225T072416Z-00006.wav",
+    "first_sample": 172800000,
+    "samples": 3654982,
+    "rate": 48000,
+    "sha_ok": true,
+    "gaps": 0,
+    "clipped": 0,
+    "start_utc": "2026-12-25T08:24:16.959037+00:00",
+    "clock": {
+     "synchronised": true,
+     "measured_over_s": 3671.085,
+     "drift_s": 0.0107,
+     "drift_ppm": 2.92,
+     "clock_steps_s": 0.0
+    }
+   }
+  ]
+ },
+ "parts": [],
+ "audio_samples": 176454982,
+ "audio_s": 3676.1454583333334,
+ "audio_sha256": "16c2fe0d30274dcd29dd1726d655a664e08debf571e3f800438c381fabd3ceda",
+ "run": {
+  "file": "rx-20261225T072416Z-run.json",
+  "result": "stopped by SIGTERM",
+  "seconds": 3676.145,
+  "files": 7,
+  "gap_count": 0,
+  "gap_samples_known": 0,
+  "overloads": 0,
+  "resets": 0,
+  "events": [],
+  "clipped_samples": 0,
+  "audio_clipped_samples": 0,
+  "drift_ppm": 2.92,
+  "drift_s": 0.0107,
+  "measured_over_s": 3671.085,
+  "synchronised": true,
+  "clock_steps_s": 0.0,
+  "input_held_back_s": 0.0,
+  "start_utc": "2026-12-25T07:24:16.916389+00:00"
+ },
+ "runner_files": {
+  "sent.jsonl": true,
+  "hour.json": true,
+  "recorder.log": true,
+  "clock.json": false,
+  "not-counted.jsonl": false
+ }
+}

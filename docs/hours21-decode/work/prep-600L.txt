@@ -1,0 +1,1 @@
+{"mode": "600L", "problems": [], "manifest_mismatch": [], "payload_ok": true, "audio_s": 3687.813833333333, "run": {"seconds": 3687.814, "gap_count": 0, "overloads": 0, "clipped_samples": 0, "drift_ppm": -3.57}}

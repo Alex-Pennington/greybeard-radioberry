@@ -1,0 +1,21 @@
+{
+ "how": "transmit",
+ "file": "C3200M.wav",
+ "mode": "C3200M",
+ "receiver": "appc",
+ "tool_mode": "3200M",
+ "bytes": 1440000,
+ "samples": 172839618,
+ "length_s": 3600.825,
+ "sha256": "b9d57f1262f14d1338d9003e5ed54d7be417b43630de304b93949673810af294",
+ "table_snr_db": 9,
+ "schema": "hour/1",
+ "number": 17,
+ "bps": 3200,
+ "data_s": 3600.0,
+ "payload": "C3200M.bin",
+ "payload_sha256": "2ff3fc7716aa4e9bf2bc1cad516cd34362a6c64afea7c07324278f50801bdda5",
+ "pattern": "2047-bit test pattern of ITU-T O.153, x^11 + x^9 + 1: a shift register of 11 stages, all ones at the start; the output is stage 11; stages 9 and 11 added modulo 2 go into stage 1",
+ "bit_order": "in each byte of the payload file the lowest bit is sent first",
+ "modem_commit": "60b761e02412290ef3103170ef14234890f1d859"
+}

@@ -1,0 +1,1 @@
+{"mode": "C3200US", "problems": [], "manifest_mismatch": [], "payload_ok": true, "audio_s": 3677.5505625, "run": {"seconds": 3677.551, "gap_count": 0, "overloads": 0, "clipped_samples": 0, "drift_ppm": 2.34}}

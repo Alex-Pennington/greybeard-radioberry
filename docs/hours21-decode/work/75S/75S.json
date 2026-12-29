@@ -1,0 +1,21 @@
+{
+ "how": "transmit",
+ "file": "75S.wav",
+ "mode": "75S",
+ "receiver": "serial",
+ "tool_mode": "75S",
+ "bytes": 33750,
+ "samples": 172944324,
+ "length_s": 3603.007,
+ "sha256": "00d5d7ca3a6d9a86c3860d5cfd317075f12e7fa20e699d97b8c2be7f5d39da11",
+ "table_snr_db": 2,
+ "schema": "hour/1",
+ "number": 1,
+ "bps": 75,
+ "data_s": 3600.0,
+ "payload": "75S.bin",
+ "payload_sha256": "11fc438a21a394f13e50f03a5b15ba84a7000642762cbaccf813574969f58a8f",
+ "pattern": "2047-bit test pattern of ITU-T O.153, x^11 + x^9 + 1: a shift register of 11 stages, all ones at the start; the output is stage 11; stages 9 and 11 added modulo 2 go into stage 1",
+ "bit_order": "in each byte of the payload file the lowest bit is sent first",
+ "modem_commit": "60b761e02412290ef3103170ef14234890f1d859"
+}

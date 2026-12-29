@@ -1,0 +1,21 @@
+{
+ "how": "transmit",
+ "file": "150L.wav",
+ "mode": "150L",
+ "receiver": "serial",
+ "tool_mode": "150L",
+ "bytes": 67500,
+ "samples": 173261088,
+ "length_s": 3609.606,
+ "sha256": "3995d7d724ff753f680f91b2da8133b1452f120ea67f63718d99b0e1c19fc9dc",
+ "table_snr_db": 5,
+ "schema": "hour/1",
+ "number": 4,
+ "bps": 150,
+ "data_s": 3600.0,
+ "payload": "150L.bin",
+ "payload_sha256": "8d2007f426a83c1af6e3a7de92b7e232f91e662f984b11bed03bfeb1713fdaa9",
+ "pattern": "2047-bit test pattern of ITU-T O.153, x^11 + x^9 + 1: a shift register of 11 stages, all ones at the start; the output is stage 11; stages 9 and 11 added modulo 2 go into stage 1",
+ "bit_order": "in each byte of the payload file the lowest bit is sent first",
+ "modem_commit": "60b761e02412290ef3103170ef14234890f1d859"
+}

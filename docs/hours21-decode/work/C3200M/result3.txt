@@ -1,0 +1,1 @@
+NOT EXACT {"mode": "C3200M", "data_s": 3600.0, "bits": 11520000, "found": "3200M", "bursts": 2, "eom": false, "bits_received": 698112, "wrong": 0, "missing": 10821888, "extra": 0, "slip": {"offset_bits": 0, "ber_at_offset": 0.0}, "receiver_mib": 108, "receiver_cpu_s": 287, "wall_s": 288}

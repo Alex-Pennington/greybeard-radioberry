@@ -1,0 +1,21 @@
+{
+ "how": "transmit",
+ "file": "300S.wav",
+ "mode": "300S",
+ "receiver": "serial",
+ "tool_mode": "300S",
+ "bytes": 135000,
+ "samples": 172857888,
+ "length_s": 3601.206,
+ "sha256": "86dfc45a08bd1c3e2e268137b8d5b1cbb4a3a85de3a3f2a6b3b834b61bea3d30",
+ "table_snr_db": 7,
+ "schema": "hour/1",
+ "number": 5,
+ "bps": 300,
+ "data_s": 3600.0,
+ "payload": "300S.bin",
+ "payload_sha256": "1f71a249f45b0c2e2a3144b7760a4ac2360fd974424f7e8197c4e88dc45be319",
+ "pattern": "2047-bit test pattern of ITU-T O.153, x^11 + x^9 + 1: a shift register of 11 stages, all ones at the start; the output is stage 11; stages 9 and 11 added modulo 2 go into stage 1",
+ "bit_order": "in each byte of the payload file the lowest bit is sent first",
+ "modem_commit": "60b761e02412290ef3103170ef14234890f1d859"
+}

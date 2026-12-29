@@ -1,0 +1,21 @@
+{
+ "how": "transmit",
+ "file": "600L.wav",
+ "mode": "600L",
+ "receiver": "serial",
+ "tool_mode": "600L",
+ "bytes": 270000,
+ "samples": 173261088,
+ "length_s": 3609.606,
+ "sha256": "5ea276f33cda8ebac7ba8a674b0aa65c62d9db545cc32f9c88778bd669bf34b8",
+ "table_snr_db": 7,
+ "schema": "hour/1",
+ "number": 8,
+ "bps": 600,
+ "data_s": 3600.0,
+ "payload": "600L.bin",
+ "payload_sha256": "a5c073389f7d3e53d5e9128ffc3793d6f9e017398efeb4e10e420568f64ffb8c",
+ "pattern": "2047-bit test pattern of ITU-T O.153, x^11 + x^9 + 1: a shift register of 11 stages, all ones at the start; the output is stage 11; stages 9 and 11 added modulo 2 go into stage 1",
+ "bit_order": "in each byte of the payload file the lowest bit is sent first",
+ "modem_commit": "60b761e02412290ef3103170ef14234890f1d859"
+}

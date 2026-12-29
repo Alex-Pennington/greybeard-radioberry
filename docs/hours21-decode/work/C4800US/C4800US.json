@@ -1,0 +1,21 @@
+{
+ "how": "transmit",
+ "file": "C4800US.wav",
+ "mode": "C4800US",
+ "receiver": "appc",
+ "tool_mode": "4800US",
+ "bytes": 2160000,
+ "samples": 172810890,
+ "length_s": 3600.227,
+ "sha256": "3ea39fb09e639469c33852cd44e494589bb52fb894d5e5ee0c9ded5ac6ac3843",
+ "table_snr_db": 13,
+ "schema": "hour/1",
+ "number": 20,
+ "bps": 4800,
+ "data_s": 3600.0,
+ "payload": "C4800US.bin",
+ "payload_sha256": "ab553bdb8dfa8b672a41a2663c3741af308b1fc41a46598f4a4d56e21e8b0a87",
+ "pattern": "2047-bit test pattern of ITU-T O.153, x^11 + x^9 + 1: a shift register of 11 stages, all ones at the start; the output is stage 11; stages 9 and 11 added modulo 2 go into stage 1",
+ "bit_order": "in each byte of the payload file the lowest bit is sent first",
+ "modem_commit": "60b761e02412290ef3103170ef14234890f1d859"
+}
