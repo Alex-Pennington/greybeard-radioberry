@@ -288,6 +288,35 @@ class Run(unittest.TestCase):
         steps = self.step_names()
         self.assertLess(steps.index("cut at once"), steps.index("tap ended"))
 
+    def test_a_cutoff_that_holds_the_players_output_does_not_hold_up_the_cut(self):
+        """The real cutoff process has the player's stdout, and goes on for as long as its cuts fail."""
+        player = PLAYER.replace("import json, os, signal, sys, time", "import json, os, signal, subprocess, sys, time\n"
+                                "subprocess.Popen(['sleep', '20'])", 1)
+        self.assertNotEqual(player, PLAYER)
+        (self.d / "player.py").write_text(player)
+        for how, cuts in (("killed", 1), ("5", 1), ("0", 0)):
+            with self.subTest(how=how):
+                shutil.rmtree(self.d / "out", ignore_errors=True)
+                for f in [*self.d.glob("armed-*"), self.d / "calls"]:
+                    f.unlink(missing_ok=True)
+                self.stand_in(PLAYER_END=how, CUTOFF="not needed" if how == "0" else "FAILED")
+                began = time.monotonic()
+                self.go()
+                self.assertLess(time.monotonic() - began, 15)
+                self.assertEqual(len(self.cut_at_once()), cuts)
+
+    def test_a_hung_disk_does_not_hold_up_the_cut(self):
+        self.stand_in(PLAYER_END="killed")
+        seen, real = [], self_record.Trial.step
+
+        def step(trial, name, *a, **k):          # what writes run.json, after the player's end
+            if name == "player ended":
+                seen.append(len(self.cut_at_once()))
+            return real(trial, name, *a, **k)
+        with mock.patch.object(self_record.Trial, "step", step):
+            self.go()
+        self.assertEqual(seen, [1])
+
     def test_player_exit_5(self):
         self.stand_in(PLAYER_END="5", CUTOFF="fired")
         self.stays_armed(*self.go())

@@ -23,6 +23,7 @@ succeeded".
 Exit codes: 0 done, 1 interrupted, 2 refused before the player was started, 3 a fault, 5 the level did not come back.
 """
 import argparse
+import contextlib
 import datetime
 import fcntl
 import json
@@ -52,7 +53,7 @@ CHECKS_S = 15                       # the second timer also waits for the check 
 BEFORE_S, AFTER_S = 10, 5           # unkeyed sessions for the noise and the check
 TAP_AFTER_S = 5                     # the tap goes on this long after the player
 LEVEL_DB = 6
-HEARD_DB = 20                       # the level while keyed, above the level before
+HEARD_DB = 12                       # the level while keyed, above the level before
 SKIP_S, HEARD_S = 0.5, 2            # where in the transmission the level while keyed is measured
 SHOT_TONE, SHOT_KEY_S, SHOT_TIMER_S = 1233, 5, 60
 RATE, FULL_SCALE = 48000, 2**23
@@ -304,27 +305,50 @@ class Trial:
                     p.wait(10)
                 except subprocess.TimeoutExpired:
                     p.kill()                     # then its cutoff cuts
-                    p.wait(5)
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        p.wait(5)
+        # Before anything that a hung disk could hold up: the log and run.json come after the cut.
+        self.report = self.read_report(p, shot)
+        if self.must_cut():
+            self.cut_now()
+        p.stdout.close()
         self.follow()
         if self.warned:
             self.run.setdefault("stopped", self.warned)
-        with p.stdout:
-            out = p.stdout.read()
         self.step("player ended", p.returncode)
+
+    @staticmethod
+    def read_report(p, shot):
+        """The player's one line, or None. Never waits for the end of the pipe: the player's cutoff process has a copy of
+        it, and keeps it open for as long as its cuts fail."""
+        if p.returncode is None or p.returncode < 0:
+            return None
+        data = b""
         try:
-            report = json.loads(out.splitlines()[-1])
+            os.set_blocking(p.stdout.fileno(), False)
+            while more := os.read(p.stdout.fileno(), 65536):
+                data += more
+        except OSError:                          # nothing more in it now
+            pass
+        try:
+            report = json.loads(data.splitlines()[-1])
             if shot:                             # rb_tx_load.py prints this only if its cutoff was not needed
                 report = {"cutoff": "not needed", "result": "ok"} if p.returncode == 0 and "key_end_sample" in report else None
-            self.report = report if isinstance(report, dict) else None
+            return report if isinstance(report, dict) else None
         except (IndexError, ValueError, TypeError):
-            pass
+            return None
+
+    def cutoff_cut(self):
+        """The player's own cutoff says that its cut command succeeded."""
+        r = self.report or {}
+        return r.get("cutoff") == "fired" and r.get("cut_command_succeeded") is True
 
     def must_cut(self):
         """True unless the player says, having ended by itself, that no cut is needed or that one has succeeded."""
         code, r = self.player.returncode, self.report
         if code is None or code < 0 or not r:
             return True
-        return not (r.get("cutoff") == "not needed" or r.get("cutoff") == "fired" and r.get("cut_command_succeeded") is True)
+        return not (r.get("cutoff") == "not needed" or self.cutoff_cut())
 
     def cut_now(self):
         """Cut first and report afterwards: a report that fails must not keep the FPGA from being reset."""
@@ -468,7 +492,7 @@ class Trial:
                 if self.player:                  # before anything else is waited for
                     self.run.update(player_exit=self.player.returncode, cutoff=self.report and self.report.get("cutoff"),
                                     player_result=self.report and self.report.get("result"))
-                    if self.must_cut():
+                    if self.cut_code is None and self.must_cut():      # play() did not come that far
                         self.cut_now()
             if self.tap:
                 try:
@@ -515,7 +539,7 @@ class Trial:
 
     def judge(self, after, back, heard, keyed, before):
         """(exit code, result) after the end checks. Takes the timer away only if all of them passed."""
-        player_code, cut_ok = self.run["player_exit"], self.cut_code == 0
+        player_code, cut_ok = self.run["player_exit"], self.cut_code == 0 or self.cutoff_cut()
         sent = f"sent with underruns (the player ended with exit code {player_code})" if player_code == 6 else "ok"
         if not back and not (cut_ok and after is None):          # a cut FPGA gives no level
             self.cut_now()

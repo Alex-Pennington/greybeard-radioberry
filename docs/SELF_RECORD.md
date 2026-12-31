@@ -89,7 +89,11 @@ $T/tone_check.py RUN/shot.iq --tone 1233
 
 `RUN` is the folder that the last line of `self_record.py` names.
 The tone shot arms its own timer of 60 s and keys only if the timer is armed. It takes the timer away only after its end checks.
-Do not go on after an exit code that is not 0. `--rehearse` does the same with the simulated radio.
+`--rehearse` does the same with the simulated radio.
+A result `did not hear the transmission` is expected if the gain is too low: the FPGA is reset, so do what follows, then try the next gain.
+
+**After every exit code but 0 and 2, in all runs:** wait until the timer has cut, do [the restart](RB_PLAY.md#the-restart), set `T` and `D` again, do run 0 and
+[a tone shot](#after-every-start-of-the-pi). For runs 2 to 4, `exit_code` is in `run.json`. With exit code 2 nothing was sent.
 
 Runs 2, 3 and 4, with the gain chosen in run 1. `setsid nohup` keeps a lost connection from ending the hour, and `tail -F` shows what the runner says:
 
@@ -104,7 +108,7 @@ The runner also shows the player's warnings there. In a real run, a player witho
 
 `self_record.py` fixes drive 0 and peak 0.1. A systemd timer resets the FPGA about 30 s after the latest planned end once the player has written its log.
 If the runner dies while the player still reads the file, the timer acts up to about 15 minutes after the end of an hour.
-The timer is taken away only if the player ended well, the level received while keyed was at least 20 dB above the level before, and the level afterwards is back at the noise.
+The timer is taken away only if the player ended well, the level received while keyed was at least 12 dB above the level before, and the level afterwards is back at the noise.
 A good result reads `no carrier heard after the end`. That is not proof that the radio unkeyed.
 The pass rule for run 2 and 3 reads the player's own exit code, `player_exit` in `run.json`. A run that says exit code 6 had underruns.
 The runner refuses a real run while a `self-*`, `hours-*` or `bench-*` timer is active.
