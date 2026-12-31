@@ -255,7 +255,8 @@ class Source:
 
 
 class Reader(threading.Thread):
-    """Keeps a few blocks ready, so that a slow disk does not hold up the packets."""
+    """Keeps a few blocks ready, so that a slow disk does not hold up the packets. It calculates 20 to 30 ms for each,
+    so it must not have the player's real-time priority: the radio program would have to wait, and lose samples (#35)."""
 
     def __init__(self, source):
         super().__init__(daemon=True)
@@ -270,6 +271,7 @@ class Reader(threading.Thread):
 
     def run(self):
         try:
+            tx.normal_priority()        # of this thread only
             for b in self.source.payloads():
                 self.put(b)
                 if self.quit:
@@ -325,6 +327,7 @@ class Player(tx.LoadTest):
         self.underrun_samples = 0.0
         self.dry = False
         self.lowest = float(PLAN)
+        self.fewest_ready = None            # blocks ready when one was needed, while the file goes on
         self.key_at = self.key_utc = self.stop_utc = self.log = None
 
     def keep(self, p):
@@ -402,6 +405,9 @@ class Player(tx.LoadTest):
         for _ in range(LEAD + FILL):
             yield silence
         while True:
+            if reader.is_alive():
+                ready = reader.q.qsize()
+                self.fewest_ready = ready if self.fewest_ready is None else min(self.fewest_ready, ready)
             try:
                 b = reader.q.get_nowait()
             except queue.Empty:
@@ -515,6 +521,7 @@ class Player(tx.LoadTest):
                 "underrun_samples": round(self.underrun_samples), "late_packets": self.late,
                 "sequence_gaps": self.gaps, "missing_packets": self.missing,
                 "silent_loss_samples": round(self.silent), "lowest_buffer_ms": round(self.lowest / RATE * 1000, 1),
+                "fewest_blocks_ready": self.fewest_ready,
                 "cutoff": self.cut.state, "cut_command_succeeded": self.cut.code == tx.CUT_DONE if self.cut.used() else None,
                 "samples_after_cut": self.samples_after_cut, "unkey_confirmed": self.unkey_confirmed,
                 "unkey_reason": self.unkey_reason, "key_reported_packets": self.key_active_seen, **self.cut.system}

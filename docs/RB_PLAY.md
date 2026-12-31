@@ -98,6 +98,7 @@ The radio's own buffer is all there is to bridge a pause of the Pi. It holds 85 
 | `sequence_gaps`, `missing_packets` | Received packets lost between the radio program and the player. The pace allows for them |
 | `silent_loss_samples` | Samples the radio program seems to have lost without a gap: the delay of the packets grew by 0.7 ms or more and stayed so for 5 s. The pace allows for them. A delay that comes back within 5 s is not counted |
 | `lowest_buffer_ms` | The lowest calculated buffer level |
+| `fewest_blocks_ready` | The fewest calculated blocks (0.66 s each, at most 6) that were ready when the player needed one. Near 0 means that the calculation is too slow. Empty if the file was too short to tell |
 
 The radio does not report underruns or overruns, so these counts are the player's calculation. It cannot
 see an overrun. In the simulation one kind of delay still overfills the buffer about once in 10 minutes: a jump of 2 ms
@@ -165,6 +166,9 @@ plays on at normal priority. To allow it, see [Prepare](#prepare), step P5.
 
 If whoever starts the player already has real-time priority and the cutoff cannot get its own, the player gives the inherited one up:
 it never runs above its cutoff.
+
+The thread that reads the file and calculates the signal gives the priority up: only the thread that sends the packets has it. With it, the calculation
+held up the radio program on the Pi for up to 30 ms at a time, and receive samples were lost ([#35](https://github.com/Alex-Pennington/greybeard-radioberry/issues/35)).
 
 The cutoff starts the cut command with a real `fork()`, so that a start that hangs does not freeze the cutoff too. Python 3.11.2, the one
 on the Pi, did freeze. This was tested with a locked file on cloud computers, not with a hung SD card. The station's Pi grants both the priority and

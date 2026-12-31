@@ -513,6 +513,21 @@ rb_tx_load.Cutoff.beat = beat""")
             with open(f"/proc/{pid}/status") as f:
                 self.assertNotIn("VmLck:\t       0 kB", f.read())
         self.assertEqual(p.wait(20), 0)
+
+    def test_only_the_thread_that_sends_has_real_time_priority(self):
+        """The file reader calculates for 20 to 30 ms at a time. With the priority it holds up the radio program."""
+        if subprocess.run([sys.executable, "-c", "import rb_tx_load as t; print(t.real_time(t.CUTOFF_PRIORITY))"],
+                          cwd=HERE, capture_output=True, text=True).stdout != "None\n":
+            self.skipTest("this system does not allow it")
+        radio = self.new_radio()
+        p = self.start_tool(radio, self.iq(9))      # long enough that the reader is still there
+        self.wait_keyed(radio)
+        policy = {int(t): os.sched_getscheduler(int(t)) for t in os.listdir(f"/proc/{p.pid}/task")}
+        self.assertEqual(policy.pop(p.pid), os.SCHED_FIFO)
+        self.assertTrue(policy)
+        self.assertEqual(set(policy.values()), {os.SCHED_OTHER})
+        self.assertEqual(p.wait(30), 0, self.errors())
+        self.assertGreaterEqual(self.log()["fewest_blocks_ready"], 1)
         self.assertEqual((self.log()["real_time_priority"], self.log()["memory_locked"]), ("yes", "yes"))
 
 
