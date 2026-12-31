@@ -127,7 +127,7 @@ The keeper does not log in to the Pi while an hour is on the air, except for a m
 |---|---|
 | The connection to the Pi is lost | Nothing. The service goes on, and the keeper tries again every 30 s. Without a receipt for 4 hours the series stops |
 | `self_series.py` is killed | `self_record.py` goes on alone: the hour ends, the player unkeys, the checks are done, and only then is the timer taken away. The next start counts this hour |
-| `self_record.py` is killed too | The player ends the hour and unkeys. The timer stays and resets the FPGA about 30 s after the planned end |
+| `self_record.py` is killed too | The player is a program of its own and should end the hour and unkey. In any case the timer stays and resets the FPGA about 30 s after the planned end |
 | The Pi restarts | Nothing starts. The hour is not counted, its `tap.bin` is kept. Do the [restart steps](RB_PLAY.md#the-restart), look at the bench, give the same command with `--restarted-ok` |
 | The keeper is stopped or killed | Start it again. A copy that was not finished begins again |
 
@@ -159,6 +159,7 @@ Calculated from the lengths of the 78 signals that are left, C4800S to D13L, and
 ## Not proven
 
 - The series on the Pi with the real radio: anything longer than one hour, the temperature after many hours, how long the copy takes on the Pi's network.
+- That the player ends its hour when `self_series.py` and `self_record.py` are both killed. In a rehearsal the simulated radio ends with `self_record.py`, so only the timer was seen to act.
 - That the keeper's login after a decode, while an hour is on the air, disturbs nothing.
 - Dips of D12M and of the modes that were not measured for a whole hour. They are compared with the sent file too.
 - A loss of less than 20 dB, or shorter than a millisecond. Only the decoder can see it.
