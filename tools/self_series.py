@@ -60,6 +60,7 @@ CHECK_SHARE = 0.0161                        # the player's check of the file, of
 AROUND_S = 14 + 11                          # self_record.py before the check, and after the end
 SHA_S = 10
 CHILD_STOP_S = 200                          # self_record.py's own limits after SIGTERM add up to about 160 s
+ENDED_BY_SIGNAL = 1, -signal.SIGTERM         # self_record.py's own code, and that of a Python that was still starting
 BY_HAND = "by hand"
 
 
@@ -326,7 +327,7 @@ class Series:
 
     def tone_shot(self):
         code, folder = self.child(["--tone-shot"], 300)
-        if self.signum:
+        if self.signum and code in (0, *ENDED_BY_SIGNAL):
             raise Interrupted(signal.Signals(self.signum).name)
         run = read(folder / "run.json") if folder else None
         if code or not run or run.get("timer") != "cancelled":
@@ -417,6 +418,8 @@ class Series:
         usual = row["key_s"] * (1 + CHECK_SHARE) + AROUND_S
         self.doing("sending", row["mode"], usual)
         code, folder = self.child([str(row["path"])], row["longest_s"] * (1 + self_record.CHECK_SHARE) + 600)
+        if self.signum and code == -signal.SIGTERM:
+            raise Interrupted(f"{signal.Signals(self.signum).name}, before self_record.py had begun")
         if folder is None:
             raise Fault(f"{row['mode']}: self_record.py ended with exit code {code} and sent nothing: {self.last_line()}")
         hour = Hour(folder)
@@ -463,8 +466,10 @@ class Series:
                 print(data.decode(errors="replace"), end="", flush=True)
 
     def last_line(self):
-        lines = (self.dir / "self_record.log").read_text(errors="replace").splitlines()
-        return lines[-1] if lines else "it said nothing"
+        try:
+            return (self.dir / "self_record.log").read_text(errors="replace").splitlines()[-1]
+        except (OSError, IndexError):
+            return "it said nothing"
 
     # ---- all of it ----
 

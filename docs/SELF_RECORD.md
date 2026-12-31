@@ -9,6 +9,7 @@ the player's own calculation stalls the radio program ([#35](https://github.com/
 `tools/rb_play.py` transmits, as in the 21 recorded hours. The radio program sends the received samples to it over the Pi's own network
 (127.0.0.1). `tools/rb_tap.py` listens there and saves them. It sends nothing, and the player does not know of it.
 RF-IN stays empty: the receiver hears what leaks across the board from the transmitter.
+Many hours one after another: [SELF_SERIES.md](SELF_SERIES.md).
 
 ## What the 21 recorded hours already say
 

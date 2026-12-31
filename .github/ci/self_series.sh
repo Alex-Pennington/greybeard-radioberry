@@ -25,6 +25,7 @@ for number, mode in ((1, "75S"), (2, "75L")):
         sha256=hashlib.sha256(open(wav, "rb").read()).hexdigest())))
 PY
 
+# shellcheck disable=SC2046  # the words of args are meant to be split
 args() { echo "$w/set --rehearse --dummy-load-confirmed --tx-freq 10000000 --rx-gain 0 --out-dir $w/$1"; }
 timers() { systemctl list-units --type=timer --state=active --no-legend --plain 'self-*'; }
 wait_for() {                                # wait_for SECONDS COMMAND...
@@ -35,7 +36,7 @@ wait_for() {                                # wait_for SECONDS COMMAND...
 keyed() { timers | grep -q -- '-key.timer'; }
 no_timer() { [ -z "$(timers)" ]; }
 no_runner() { ! pgrep -f 'tools/(self_record|rb_play).py' > /dev/null; }
-fired() { journalctl --no-pager -o cat -u "${1%.timer}.service" | grep -q Deactivated; }
+fired() { sudo journalctl --no-pager -o cat -u "${1%.timer}.service" | tee /dev/stderr | grep -q "Started\|Deactivated"; }
 doing() { grep -q "\"doing\": \"$2\"" "$w/$1/now.json"; }
 last() { python3 - "$w/$1" "$2" <<'PY'      # last DIR EXPRESSION: true of the newest hour's run.json (r) and player's log (p)?
 import json, sys
@@ -43,7 +44,7 @@ from pathlib import Path
 f = [x for x in sorted(Path(sys.argv[1]).glob("self-*")) if x.is_dir() and not x.name.endswith("tone-shot")][-1]
 r, p = json.loads((f / "run.json").read_text()), [json.loads(x.read_text()) for x in f.glob("rb_play_*.json")][0]
 print(f.name, {k: v for k, v in r.items() if k != "steps"}, p["cutoff"], p["result"])
-assert eval(sys.argv[2]), sys.argv[2]
+assert eval(f"({sys.argv[2]})"), sys.argv[2]
 PY
 }
 

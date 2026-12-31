@@ -347,6 +347,20 @@ class Keep(Base):
         self.assertEqual(self.keeper()[0], 0)                                       # the next start tries again
         self.all_done(sha)
 
+    def test_a_connection_lost_in_the_decode_is_no_result_of_it(self):
+        sha = make_hour(self.pi, self.name, self.wav)
+        real = sk.Keeper.on_store
+
+        def lost(keeper, op, *args, **kw):
+            if op == "decode":
+                raise sk.Trouble("the store: Connection closed (exit code 255)")
+            return real(keeper, op, *args, **kw)
+        with mock.patch.object(sk.Keeper, "on_store", lost):
+            self.assertEqual(self.keeper()[0], 1)
+        self.assertIsNone(self.stop_text())
+        self.assertEqual(self.keeper()[0], 0)
+        self.all_done(sha)
+
     def test_a_decoder_that_comes_later(self):
         sha = make_hour(self.pi, self.name, self.wav)
         self.assertEqual(self.keeper(bundle=False)[0], 0)
@@ -411,6 +425,12 @@ class Losses(Base):
 
     def test_an_end_that_is_missing(self):
         self.assertIn("s on the air for a file of", self.verdict(change=lambda iq: iq[:-RATE])[0])
+
+    def test_a_full_store_is_no_verdict(self):
+        with mock.patch.object(rb_tap, "convert", return_value=({"result": "stopped: less than 1.00 GB free"}, 5)), \
+                self.assertRaises(RuntimeError):
+            self.verdict()
+        self.assertFalse((self.pi / self.name / "verdict.json").exists())
 
     def test_a_file_that_cannot_be_judged(self):
         self.assertIn("could not be judged", self.verdict(change=lambda iq: iq[:126])[0])

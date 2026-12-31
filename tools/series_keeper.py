@@ -43,6 +43,7 @@ OWN_DB = 10                         # a dip is the signal's own if the sent file
 START_S = 0.5                       # not looked at for dips
 LENGTH_S = 0.06                     # the time on the air against the length of the file
 AUDIO_PEAK_DBFS = -12
+NO_RESULT = "the decoder gave no result"
 MAX_COMPARED = 200                  # more dips than this are not compared one by one
 
 
@@ -108,10 +109,13 @@ def at_store_check(partial, name):
 
 
 def at_store_judge(folder, signals):
+    """A recording that makes no sense is not clean. A full disk or too little memory here says nothing about the hour: there is
+    no verdict then, and it is tried again."""
+    import tone_check
     figures = {}
     try:
         why = judge(folder, signals, figures)
-    except Exception as e:                          # a file that cannot be judged is not clean; the reason goes to a person
+    except (ValueError, LookupError, TypeError, ArithmeticError, tone_check.Refused) as e:
         why = [f"could not be judged: {e!r}"]
     verdict = {"name": folder.name, "sha256": load(folder / "copied.json")["sha256"], "verdict": "; ".join(why) or "clean",
                "figures": figures, "utc": utc()}
@@ -151,7 +155,7 @@ def at_store_decode(folder, bundle, signals):
     # 75L with a loss of RF ends hours_decode.py like this (docs/hours21-decode): the receiver found no message.
     nothing = r.returncode == 1 and said.startswith("KeyError: 'mode_decoded'")
     if not (r.returncode == 0 and said.startswith("EXACT")) and not (r.returncode == 1 and said.startswith("NOT EXACT")) and not nothing:
-        raise RuntimeError(f"the decoder gave no result (exit code {r.returncode}): {said}")
+        raise RuntimeError(f"{NO_RESULT} (exit code {r.returncode}): {said}")
     result = {"exact": r.returncode == 0, "line": f"no message was found ({said})" if nothing else said, "utc": utc()}
     save(folder / "decode.json", result)
     return result
@@ -490,8 +494,9 @@ class Keeper:
             try:
                 known["decode"] = self.on_store("decode", self.folder(name), self.a.bundle, self.a.set, seconds=6 * 3600)
             except Trouble as e:
-                self.undecoded[name] = str(e)       # not tried again before the next start of this program
-                self.stop(f"{name} could not be decoded: {e}")
+                if NO_RESULT in str(e):             # and not only a lost connection
+                    self.stop(f"{name} could not be decoded: {e}")
+                    self.undecoded[name] = str(e)   # not tried again before the next start of this program
                 raise
             known["converted"] = True
             say(f"{name}: {known['decode']['line']}")

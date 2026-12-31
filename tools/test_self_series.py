@@ -444,6 +444,19 @@ class Run(Base):
         self.person("resume", "--after-fault")
         self.assertIsNone(self.stop_text())
 
+    def test_a_signal_before_the_child_has_begun_is_not_a_fault(self):
+        self.out.mkdir()
+        series = self_series.Series(mock.Mock(out_dir=self.out, rehearse=True), [], {})
+        row = dict(mode="75S", key_s=3, longest_s=5, path="x")
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(series, "child", return_value=(-signal.SIGTERM, None)):
+            with self.assertRaises(self_series.Fault):              # nobody asked for it
+                series.send(row)
+            series.signum = signal.SIGTERM
+            with self.assertRaises(self_series.Interrupted):
+                series.send(row)
+        with mock.patch.object(series, "child", return_value=(5, None)), self.assertRaises(self_series.Fault):
+            series.tone_shot()                                      # the level did not come back: STOP, also after a signal
+
     # ---- space ----
 
     def test_no_room_for_the_next_hour(self):
