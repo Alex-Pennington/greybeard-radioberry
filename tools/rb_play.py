@@ -311,7 +311,8 @@ class Player(tx.LoadTest):
 
     def __init__(self, a, stop):
         super().__init__(types.SimpleNamespace(port=a.port, rx_freq=a.tx_freq, tx_freq=a.tx_freq, rate=RATE,
-                                               gain=-12, drive=a.drive, cut_command=a.cut_command))
+                                               gain=getattr(a, "rx_gain", -12), drive=a.drive,
+                                               cut_command=a.cut_command))
         self.stop_flag = stop
         self.sock.setblocking(False)
         self.heads = [SYNC + bytes([c0 | 1]) + data for c0, data in self.live]
@@ -608,7 +609,7 @@ def longest_seconds(sources):
 def transmit(a, source, rest, stop):
     """Rest, warm up, play one file and log it. Returns the exit code."""
     planned = planned_seconds(source)
-    record = {**source.report, "drive": a.drive, "planned_key_seconds": round(planned, 3), "duty_limit": a.duty,
+    record = {**source.report, "drive": a.drive, "rx_gain": getattr(a, "rx_gain", -12), "planned_key_seconds": round(planned, 3), "duty_limit": a.duty,
               "cut_command": a.cut_command, "cutoff": "not armed", "result": "started: no end was recorded"}
     path = os.path.join(a.log_dir, f"rb_play_{datetime.datetime.now(datetime.timezone.utc):%Y%m%dT%H%M%S_%f}.json")
     result, code, player = "ok", 0, None
@@ -671,6 +672,8 @@ def main():
     p.add_argument("--dummy-load-confirmed", action="store_true", help="required: load on RF-OUT, no antenna, no amplifier")
     p.add_argument("--tx-freq", type=int, help="Hz")
     p.add_argument("--drive", type=int, default=0, help="0 to 255; the radio uses the top 4 bits; 0 still transmits")
+    p.add_argument("--rx-gain", type=int, default=-12,
+                   help="receive gain while keyed, -12 to 48 dB (default -12); for a tap that records what the radio hears")
     p.add_argument("--peak", type=float, help="scale each file to this largest magnitude, up to 1; default: as it is")
     p.add_argument("--max-key-seconds", type=float, default=KEY_CEILING,
                    help=f"refuse a file that could stay keyed longer: about 3 s more than its length (default and most: {KEY_CEILING:.0f})")
@@ -687,6 +690,8 @@ def main():
     a = p.parse_args()
     if a.peak is not None and not 0 < a.peak <= 1:
         p.error("--peak must be above 0 and at most 1")
+    if not -12 <= a.rx_gain <= 48:
+        p.error("--rx-gain must be -12 to 48")
     if not a.check:
         if not a.dummy_load_confirmed:
             p.error("--dummy-load-confirmed is required")

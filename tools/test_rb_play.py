@@ -201,6 +201,61 @@ class Tones(Base):
         self.assertLess(20 * np.log10(s.max() / 0.1), -60)
 
 
+    def test_another_tone_and_length_in_one_file(self):
+        p = subprocess.run([os.path.join(HERE, "rb_play_tones.py"), self.dir, "--hz", "1233", "--seconds", "12"],
+                           capture_output=True, text=True, check=True)
+        path = os.path.join(self.dir, "tone_12s_1233hz.wav")
+        self.assertEqual((p.stdout.split(), sorted(glob.glob(os.path.join(self.dir, "*.wav")))), ([path], [path]))
+        with wave.open(path) as w:
+            x = np.frombuffer(w.readframes(w.getnframes()), "<i2") / 32767
+        self.assertEqual(len(x), 12 * 48000)
+        # Over the block of 10 s at which the file is written: the same tone all the way.
+        t = np.arange(960, len(x) - 960)
+        np.testing.assert_allclose(x[t], 0.5 * np.sin(2 * np.pi * 1233 / 48000 * t), atol=2 / 32767)
+
+    def test_without_options_the_bytes_are_those_of_before(self):
+        subprocess.run([os.path.join(HERE, "rb_play_tones.py"), self.dir], check=True, stdout=subprocess.DEVNULL)
+        for seconds in (5, 50):                             # the way they were made before, all at once
+            x = 0.5 * np.sin(2 * np.pi * 1000 / 48000 * np.arange(seconds * 48000))
+            ramp = np.sin(np.pi / 2 * np.arange(960) / 960) ** 2
+            x[:960] *= ramp
+            x[-960:] *= ramp[::-1]
+            old = os.path.join(self.dir, "old.wav")
+            with wave.open(old, "wb") as w:
+                w.setparams((1, 2, 48000, 0, "NONE", ""))
+                w.writeframes(np.rint(x * 32767).astype("<i2").tobytes())
+            with open(old, "rb") as a, open(os.path.join(self.dir, f"tone_{seconds}s.wav"), "rb") as b:
+                self.assertEqual(a.read(), b.read())
+
+
+class RxGain(Base):
+    """--rx-gain changes the receive gain register while keyed, and nothing else."""
+
+    def registers(self, *extra):
+        self.radio = self.new_radio()
+        self.run_tool(self.iq(0.2), "--drive", "32", "--state", os.path.join(self.dir, f"rest{len(extra)}"), *extra)
+        sets = [{f[0] & 0xFE: f[1:5] for p in self.radio.received if keyed(p) == k and data(p)
+                 for f in (p[11:16], p[523:528])} for k in (True, False)]
+        return sets[0], sets[1], self.log()
+
+    def test_default_is_as_before_and_another_gain_changes_one_register(self):
+        keyed0, idle0, log0 = self.registers()
+        self.assertEqual(keyed0, {0x00: bytes([0, 0, 0, 4]), 0x04: (10_000_000).to_bytes(4, "big"),
+                                  0x14: bytes([0, 0, 0, 0x40]), 0x12: bytes([32, 0, 0, 0]),
+                                  0x02: (10_000_000).to_bytes(4, "big")})
+        keyed20, idle20, log20 = self.registers("--rx-gain", "20")
+        self.assertEqual(keyed20, {**keyed0, 0x14: bytes([0, 0, 0, 0x40 | 32])})       # PA and drive as before
+        self.assertEqual(idle0[0x12], bytes(4))
+        self.assertEqual(idle20[0x12], bytes(4))
+        self.assertEqual((log0["rx_gain"], log20["rx_gain"]), (-12, 20))
+
+    def test_out_of_range_is_refused(self):
+        for bad in ("-13", "49", "1.5"):
+            with self.subTest(bad):
+                self.run_tool(self.iq(0.2), "--rx-gain", bad, expect=2)
+        self.assert_never_keyed()
+
+
 class Paths(Base):
     """Every way out of a transmission unkeys the radio."""
 

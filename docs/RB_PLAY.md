@@ -51,6 +51,7 @@ an unkeyed receive session, keys, plays, unkeys and writes a log. It stops at th
 |---|---|
 | `--dummy-load-confirmed` | Required: a 50 ohm load is on RF-OUT, and there is no antenna and no amplifier. Options cannot be shortened |
 | `--drive` | 0 to 255, default 0. The radio uses the top 4 bits. **Drive 0 still transmits** |
+| `--rx-gain` | Receive gain while the player runs, -12 to 48 dB, default -12. It does not change what is sent. For [a recording of the radio by itself](SELF_RECORD.md) |
 | `--peak` | Scales the file so that its largest sample magnitude is this, up to 1. Without it the file is sent as it is |
 | `--max-key-seconds` | Refuses a file that could stay keyed longer. That is its length, plus 0.1 %, plus about 3.3 s: the latest moment at which the cutoff acts. Default and most: 3700, enough for a file of one hour |
 | `--max-total-seconds` | The same limit for all files of one command together. Default: the value of `--max-key-seconds`; at most 3700 |
