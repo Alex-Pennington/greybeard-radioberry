@@ -453,20 +453,19 @@ class Run(unittest.TestCase):
             while True:
                 os.write(write, b"x" * 4096)
         os.set_blocking(write, True)
-        done = []
-
-        def drain():                             # only after the run, to free the writing thread
+        def drain():                             # frees whoever waits for the pipe
             while os.read(read, 65536):
                 pass
+        rescue = threading.Timer(45, drain)      # a run that writes to the terminal itself would hang for good
+        rescue.daemon = True
+        rescue.start()
         began = time.monotonic()
-        t = threading.Thread(target=lambda: done.append(self.run_quietly(write)), daemon=True)
-        t.start()
-        t.join(60)
-        ran = time.monotonic() - began
+        code = self.run_quietly(write)
+        ran = time.monotonic() - began           # signals need the main thread, so the run is in it
+        rescue.cancel()
         threading.Thread(target=drain, daemon=True).start()
-        t.join(30)
         self.assertLess(ran, 40)
-        self.assertEqual((done, self.report()["timer"], self.armed()), ([0], "cancelled", []))
+        self.assertEqual((code, self.report()["timer"], self.armed()), (0, "cancelled", []))
 
     def test_an_oserror_after_the_player_is_a_fault_and_not_a_refusal(self):
         self.stand_in()
