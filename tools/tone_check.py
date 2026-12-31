@@ -26,6 +26,7 @@ WINDOW = 480                    # 10 ms
 CHUNK = 1000 * WINDOW           # read at a time, 10 s
 EDGE_S = 0.1                    # left out at each end of the signal: fades and filters
 DIP_DB = 20
+DIP_DB_ON = 20                  # for the on-air time, apart from the dips
 STEP_RAD = 0.26
 SPAN = 20                       # windows on each side that give a step its size
 NEAR = 50.0                     # Hz: the tone and its narrow surroundings, left out of the noise
@@ -133,14 +134,19 @@ def levels(rec):
     return power, clipped, peak / FULL
 
 
-def on_air(level):
-    """(first ms, end ms) of the signal: from the first 100 ms that are within 20 dB of the loud ones to the last."""
+def on_air(rec, level, expected):
+    """(first ms, end ms) of the tone, from the first 100 ms in which it is within 20 dB of its loud parts to the last.
+    It is looked for at its own frequency: the noise of the whole band can be less than 20 dB below it."""
     n = len(level) // 100
     if not n:
         raise Refused("the recording is shorter than 0.1 s")
-    blocks = np.median(level[:n * 100].reshape(n, 100), axis=1)
-    on = np.flatnonzero(blocks > np.percentile(blocks, 99) - DIP_DB)
-    loud = np.median(blocks[on])
+    seconds = level[:n // 10 * 1000].reshape(-1, 1000) if n >= 10 else level[None, :n * 100]
+    loudest = int(np.argmax(np.median(seconds, axis=1))) * 1000
+    f0, _ = peak_hz(rec.read(loudest * MS, min(rec.samples, (loudest + 1000) * MS)), expected)
+    p = np.abs(phasors(rec, 0, n * 10, f0)) ** 2
+    blocks = db(p.reshape(n, 10).mean(axis=1))
+    on = np.flatnonzero(blocks > np.percentile(blocks, 99) - DIP_DB_ON)
+    loud = np.median(db(p.reshape(n, 10)[on].ravel()))
 
     def within(a, b):
         return a + np.flatnonzero(level[a:b] > loud - 10)
@@ -241,7 +247,8 @@ def spectrum(z, f):
 def analyze(rec, tone):
     power, clipped, peak = levels(rec)
     level = db(power)
-    first, end = on_air(level)
+    expected = [rec.offset + tone, rec.offset - tone]
+    first, end = on_air(rec, level, expected)
     edge = int(EDGE_S * 1000)
     a, b = first + edge, end - edge
     if b - a < 1000:
@@ -252,7 +259,6 @@ def analyze(rec, tone):
 
     # A second without a dip, from the middle on, to find the tone.
     at = next((t for t in [*range((a + b) // 2, b - 999, 1000), *range(a, b - 999, 1000)] if not low[t:t + 1000].any()), a)
-    expected = [rec.offset + tone, rec.offset - tone]
     f0, _ = peak_hz(rec.read(at * MS, (at + 1000) * MS), expected)
 
     count = (b - a) // 10
@@ -289,6 +295,7 @@ def analyze(rec, tone):
             z = rec.read(t * MS, min(t + 1000, j) * MS)
             off.append(spectrum(z, measured)[1])
             weights.append(len(z))
+    floor = [float(np.median(level[i:j])) for i, j in ((0, first - edge), (end + edge, len(level))) if j - i >= 100]
 
     report = {
         "seconds": round_(rec.samples / RATE, 3),
@@ -305,6 +312,8 @@ def analyze(rec, tone):
         "key_off_seconds": round_(sum(weights) / RATE, 2),
         "sequence_gaps": [{"time_s": round_(g["sample"] / RATE, 3), **g} for g in rec.gaps[:LIST]],
         "dip_count": len(dips),
+        "dip_note": f"the noise with the key off is less than {DIP_DB} dB below the signal: a mute may not show as a dip"
+                    if floor and max(floor) > median - DIP_DB else None,
         "dips": [{"time_s": i / 1000, "utc": rec.utc(i / 1000), "length_ms": j - i,
                   "depth_db": round_(median - level[i:j].min())} for i, j in dips[:LIST]],
         "phase_step_count": len(steps), "phase_steps": steps[:LIST],
@@ -334,9 +343,9 @@ def tap_report(path, rec, dips):
     edges = np.flatnonzero(np.diff(second, prepend=-1))
     least = np.minimum.reduceat(delay, edges)
     seconds = second[edges]
-    lag = min(10, len(least) // 2)
-    # The computer's clock and the radio's part slowly: take the usual rate out.
-    slope = float(np.median((least[lag:] - least[:-lag]) / (seconds[lag:] - seconds[:-lag]))) if lag else 0.0
+    # The computer's clock and the radio's part slowly: take the usual rate out. The median of the change from one
+    # second to the next is not moved by the steps that are looked for.
+    slope = float(np.median(np.diff(least) / np.diff(seconds))) if len(least) > 1 else 0.0
     least = least - slope * seconds
     flat = delay - slope * sample / RATE
     losses, last = [], 0
