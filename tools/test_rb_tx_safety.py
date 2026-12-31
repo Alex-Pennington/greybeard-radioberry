@@ -513,6 +513,7 @@ rb_tx_load.Cutoff.beat = beat""")
             with open(f"/proc/{pid}/status") as f:
                 self.assertNotIn("VmLck:\t       0 kB", f.read())
         self.assertEqual(p.wait(20), 0)
+        self.assertEqual((self.log()["real_time_priority"], self.log()["memory_locked"]), ("yes", "yes"))
 
     def test_only_the_thread_that_sends_has_real_time_priority(self):
         """The file reader calculates for 20 to 30 ms at a time. With the priority it holds up the radio program."""
@@ -528,7 +529,6 @@ rb_tx_load.Cutoff.beat = beat""")
         self.assertEqual(set(policy.values()), {os.SCHED_OTHER})
         self.assertEqual(p.wait(30), 0, self.errors())
         self.assertGreaterEqual(self.log()["fewest_blocks_ready"], 1)
-        self.assertEqual((self.log()["real_time_priority"], self.log()["memory_locked"]), ("yes", "yes"))
 
 
 class BothDead(Base):
