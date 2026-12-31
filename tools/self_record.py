@@ -13,7 +13,7 @@ log and run.json. The drive is 0 and the peak 0.1; there are no options for them
 same checks before and after and a timer of 60 s.
 
 A timer of systemd resets the FPGA without this program, as in hours_run.py. It is taken away only if the player
-ended with 0 or 6, its own cutoff was not needed, the level received while keyed was at least 20 dB above the level
+ended with 0 or 6, its own cutoff was not needed, the level received while keyed was at least 12 dB above the level
 before, and the level afterwards is back within 6 dB of it. The last two stand in for a second receiver. They show that no
 carrier was heard after the end, not that the radio unkeyed. (In a rehearsal the simulated radio's signal does not change
 with the key, so the level while keyed is not checked.) The FPGA is reset at once if the level does not come back, or if

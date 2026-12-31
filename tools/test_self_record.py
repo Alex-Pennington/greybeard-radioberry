@@ -548,7 +548,7 @@ class Run(unittest.TestCase):
         self.assertEqual(self.real_cuts(), [])
 
     def test_a_real_run_that_was_not_heard_keeps_the_timer(self):
-        for env in (dict(KEYED_AMP="0.003"), dict(KEYED_AMP="0.2", TAP_DIES="1", PLAYER_SLEEP="1")):
+        for env in (dict(KEYED_AMP="0.001"), dict(KEYED_AMP="0.2", TAP_DIES="1", PLAYER_SLEEP="1")):
             with self.subTest(env=env):
                 shutil.rmtree(self.d / "out", ignore_errors=True)
                 for f in self.d.glob("armed-*"):
@@ -599,7 +599,7 @@ class Run(unittest.TestCase):
         self.assertNotIn("--cut-command", (self.d / "shot").read_text())
 
     def test_tone_shot_faults(self):
-        for env, cuts in ((dict(SHOT_END="5"), 1), (dict(SHOT_END="2"), 1), (dict(KEYED_AMP="0.003"), 0)):
+        for env, cuts in ((dict(SHOT_END="5"), 1), (dict(SHOT_END="2"), 1), (dict(KEYED_AMP="0.001"), 0)):
             with self.subTest(env=env):
                 shutil.rmtree(self.d / "out", ignore_errors=True)
                 for f in [*self.d.glob("armed-*"), self.d / "calls", self.d / "cut-mark"]:
