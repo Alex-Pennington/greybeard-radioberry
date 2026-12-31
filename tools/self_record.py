@@ -39,6 +39,7 @@ from bench_run import CUT, NO_CUT, REAL_PORT, START_S, Fault, Interrupted, Refus
 PLAYER, RX, TAP = HERE / "rb_play.py", HERE / "rb_rx.py", HERE / "rb_tap.py"
 DRIVE, PEAK, DUTY = 0, 0.1, rb_play.MAX_DUTY                        # no options for drive and peak
 CHECK_SHARE = 0.25                  # as hours_run.py: the player reads the whole file before key-up
+CHECKS_S = 15                       # the second timer also waits for the check of the level after the player's end
 BEFORE_S, AFTER_S = 10, 5           # unkeyed sessions for the noise and the check
 TAP_AFTER_S = 5                     # the tap goes on this long after the player
 LEVEL_DB = 6
@@ -218,7 +219,7 @@ class Trial:
                 self.watch_helpers()
                 if not keyed and any(self.folder.glob("rb_play_*.json")):     # written about a second before key-up
                     keyed = True
-                    long, self.timer = self.timer, self.arm("key", self.longest + START_S)
+                    long, self.timer = self.timer, self.arm("key", self.longest + START_S + CHECKS_S)
                     long.cancel()
                 if time.monotonic() > self.timer.end + 5:
                     raise Fault("the player did not end")
