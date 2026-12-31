@@ -2,7 +2,8 @@
 
 Can the [99 hours](HOURS_99.md) be sent and recorded by the Pi 4 alone, without the SDRplay? This page is the plan and the pass rules.
 **The rules were written before the first run and are not changed after it.** Status, 2026-12-31: runs 2 and 3 failed first, because
-the player's own calculation stalled the radio program. After the correction (#36) both passed. Run 4 is not done yet. Numbers: [#35](https://github.com/Alex-Pennington/greybeard-radioberry/issues/35).
+the player's own calculation stalled the radio program. After the correction (#36) runs 2, 3 and 4 passed: the hour of 600S decoded with every bit right.
+That makes 2 clean hours in a row. Numbers: [#35](https://github.com/Alex-Pennington/greybeard-radioberry/issues/35).
 
 ## How
 
