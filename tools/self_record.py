@@ -377,6 +377,7 @@ def monitor(folder):
     probe = folder / ".probe"
     last, parent = cpu_times(), os.getppid()
     with open(folder / "monitor.jsonl", "a") as out:
+        time.sleep(1)                       # the first CPU figures need a time to be taken over
         while os.getppid() == parent:
             line = {"utc": now()}
             cpu = cpu_times()
