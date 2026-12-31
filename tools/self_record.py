@@ -3,16 +3,24 @@
 
     self_record.py FILE.wav --out-dir DIR --tx-freq HZ --dummy-load-confirmed [--rx-gain G]      THE REAL RADIO
     self_record.py FILE.wav --out-dir DIR --tx-freq HZ --dummy-load-confirmed --rehearse         a simulated radio
+    self_record.py --tone-shot --tx-freq HZ --rx-gain G --out-dir DIR --dummy-load-confirmed [--rehearse]
 
 Makes DIR/self-UTC-NAME with: 10 s of noise before and 5 s after (before.raw, after.raw, unkeyed), the tap's file
 of what the radio sent while the player ran (tap.bin, see rb_tap.py), monitor.jsonl, the player's log, the kernel
-log and run.json. The drive is 0 and the peak 0.1; there are no options for them.
+log and run.json. The drive is 0 and the peak 0.1; there are no options for them. A real run needs --rx-gain.
+
+--tone-shot sends one tone of 1233 Hz for 5 s with rb_tx_load.py instead of the player and the tap, to shot.iq, with the
+same checks before and after and a timer of 60 s.
 
 A timer of systemd resets the FPGA without this program, as in hours_run.py. It is taken away only if the player
-ended with 0 or 6, its own cutoff was not needed and the level received afterwards is back within 6 dB of the level
-before. That last check stands in for a second receiver: if it fails, the FPGA is reset at once.
+ended with 0 or 6, its own cutoff was not needed, the level received while keyed was at least 20 dB above the level
+before, and the level afterwards is back within 6 dB of it. The last two stand in for a second receiver. They show that no
+carrier was heard after the end, not that the radio unkeyed. (In a rehearsal the simulated radio's signal does not change
+with the key, so the level while keyed is not checked.) The FPGA is reset at once if the level does not come back, or if
+the player was ended by a signal, gave no report, or does not say "cutoff not needed" or "fired and the cut command
+succeeded".
 
-Exit codes: 0 done, 1 interrupted, 2 refused before anything was sent, 3 a fault, 5 the level did not come back.
+Exit codes: 0 done, 1 interrupted, 2 refused before the player was started, 3 a fault, 5 the level did not come back.
 """
 import argparse
 import datetime
@@ -33,16 +41,21 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import bench_run  # noqa: E402
 import rb_play  # noqa: E402
+import rb_tap  # noqa: E402
 import rb_tx_load  # noqa: E402
-from bench_run import CUT, NO_CUT, REAL_PORT, START_S, Fault, Interrupted, Refused, Timer, say  # noqa: E402
+from bench_run import CUT, NO_CUT, REAL_PORT, START_S, Fault, Interrupted, Refused, Timer  # noqa: E402
 
-PLAYER, RX, TAP = HERE / "rb_play.py", HERE / "rb_rx.py", HERE / "rb_tap.py"
+PLAYER, RX, TAP, TX = HERE / "rb_play.py", HERE / "rb_rx.py", HERE / "rb_tap.py", HERE / "rb_tx_load.py"
 DRIVE, PEAK, DUTY = 0, 0.1, rb_play.MAX_DUTY                        # no options for drive and peak
 CHECK_SHARE = 0.25                  # as hours_run.py: the player reads the whole file before key-up
 CHECKS_S = 15                       # the second timer also waits for the check of the level after the player's end
 BEFORE_S, AFTER_S = 10, 5           # unkeyed sessions for the noise and the check
 TAP_AFTER_S = 5                     # the tap goes on this long after the player
 LEVEL_DB = 6
+HEARD_DB = 20                       # the level while keyed, above the level before
+SKIP_S, HEARD_S = 0.5, 2            # where in the transmission the level while keyed is measured
+SHOT_TONE, SHOT_KEY_S, SHOT_TIMER_S = 1233, 5, 60
+RATE, FULL_SCALE = 48000, 2**23
 FREE_BYTES = 4e9
 MONITOR_S = 10
 LOCK = "~/.self_record.lock"
@@ -50,6 +63,16 @@ LOCK = "~/.self_record.lock"
 
 def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
+
+
+def tell(path, line):
+    rb_tx_load.tell(path, line)
+
+
+def say(text):
+    """To the terminal or the log, from a thread of its own: a full disk or a dead or stopped terminal neither fails
+    nor holds up this program."""
+    tell(None, f"{datetime.datetime.now(datetime.timezone.utc):%H:%M:%S} {text}")
 
 
 def service(name):
@@ -65,6 +88,12 @@ def check_station():
     for name in ("rb-driver", "rb-host"):
         if (state := service(name)) != "active":
             raise Refused(f"{name} is {state or 'not known'}, not active")
+    r = subprocess.run(["systemctl", "list-units", "--type=timer", "--state=active", "--no-legend", "--plain",
+                        "self-*", "hours-*", "bench-*"], capture_output=True, text=True, timeout=20)
+    if r.returncode:
+        raise Refused(f"the list of timers is not known: {r.stderr.strip()}")
+    if timers := [line.split()[0] for line in r.stdout.splitlines() if line.strip()]:
+        raise Refused(f"a cut timer of an earlier run is active: {', '.join(timers)}")
     if os.path.exists(mark := rb_tx_load.cut_mark(REAL_PORT)):
         raise Refused(f"{mark} exists: the FPGA was reset. Restart the Pi, or the driver and the radio program")
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:      # rb_rx.hold_radio(), but let go again
@@ -83,8 +112,9 @@ class Trial:
     def __init__(self, a):
         self.a, self.signum, self.air, self.tap, self.monitor = a, None, None, None, None
         self.timer = None                   # the armed timer that is to be taken away
-        self.player = None
-        self.run = {"file": a.file.name, "rehearse": a.rehearse, "rx_gain": a.rx_gain, "drive": DRIVE, "peak": PEAK,
+        self.player = self.report = self.cut_code = self.warned = None
+        self.log_at, self.log_part = 0, b""
+        self.run = {"file": "tone shot" if a.tone_shot else a.file.name, "rehearse": a.rehearse, "rx_gain": a.rx_gain, "drive": DRIVE, "peak": PEAK,
                     "started": now(), "timer": "not armed", "steps": []}
 
     def signals(self):
@@ -163,13 +193,16 @@ class Trial:
     def end(self, p, name):
         if not p:
             return None
-        if p.poll() is None:
-            p.send_signal(signal.SIGTERM)
-            try:
-                p.wait(15)
-            except subprocess.TimeoutExpired:
-                p.kill()
-                p.wait(5)
+        try:
+            if p.poll() is None:
+                p.send_signal(signal.SIGTERM)
+                try:
+                    p.wait(15)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait(5)
+        except (OSError, subprocess.TimeoutExpired) as e:      # must not stop what follows
+            say(f"the {name} could not be ended: {e}")
         self.step(f"{name} ended", p.returncode)
         return p.returncode
 
@@ -195,6 +228,17 @@ class Trial:
             command += ["--port", str(self.air.port), "--cut-command", "true", "--state", str(self.folder / "rest.json")]
         return [*command, str(a.file)]
 
+    def shot_command(self):
+        a = self.a
+        command = [sys.executable, str(TX), "--tx-freq", str(a.tx_freq), "--rx-freq", str(a.tx_freq), "--drive", str(DRIVE),
+                   "--amp", str(PEAK), "--tone", str(SHOT_TONE), "--key", str(SHOT_KEY_S), "--gain", str(a.rx_gain),
+                   "--out", str(self.folder / "shot.iq"), "--port", str(self.port())]
+        if a.dummy_load_confirmed:
+            command.append("--dummy-load-confirmed")
+        if a.rehearse:
+            command += ["--cut-command", "true"]
+        return command
+
     # ---- the transmission, with the timer as in hours_run.py ----
 
     def arm(self, kind, seconds):
@@ -204,19 +248,45 @@ class Trial:
         self.step(f"timer {kind} armed", seconds=math.ceil(seconds))
         return timer
 
+    def follow(self):
+        """Show what is new in the player's log, and keep a warning that it runs without real time or locked memory."""
+        while True:
+            try:
+                with open(self.folder / "player.log", "rb") as f:
+                    f.seek(self.log_at)
+                    data = f.read(65536)
+            except OSError:
+                return
+            if not data:
+                return
+            self.log_at += len(data)
+            *lines, self.log_part = (self.log_part + data).split(b"\n")
+            for line in lines:
+                text = line.decode(errors="replace")
+                say(f"player: {text}")
+                if not self.a.rehearse and (m := re.search(r"WARNING: (real_time_priority|memory_locked): NO", text)):
+                    self.warned = f"the player runs without {m[1]}"
+
     def play(self):
-        """(exit code, the player's report or None). self.timer is left armed."""
-        self.timer = self.arm("check", self.longest * (1 + CHECK_SHARE) + START_S)
+        """Start the player (or the tone shot), watch it and end it. self.report is its report, or None. self.timer is left
+        armed."""
+        shot = self.a.tone_shot
+        self.timer = self.arm("shot", SHOT_TIMER_S) if shot else \
+            self.arm("check", self.longest * (1 + CHECK_SHARE) + START_S)
         self.look()
+        command = self.shot_command() if shot else self.player_command()
         with open(self.folder / "player.log", "w") as log:
-            self.player = p = subprocess.Popen(self.player_command(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            self.player = p = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                                stderr=log, text=True, start_new_session=True)
         self.step("player started")
-        keyed = False
+        keyed = shot                             # the shot has one short timer
         try:
             while p.poll() is None:              # its one line of output fits in the pipe
                 self.look()
                 self.watch_helpers()
+                self.follow()
+                if self.warned:
+                    raise Fault(self.warned)
                 if not keyed and any(self.folder.glob("rb_play_*.json")):     # written about a second before key-up
                     keyed = True
                     long, self.timer = self.timer, self.arm("key", self.longest + START_S + CHECKS_S)
@@ -235,23 +305,36 @@ class Trial:
                 except subprocess.TimeoutExpired:
                     p.kill()                     # then its cutoff cuts
                     p.wait(5)
+        self.follow()
+        if self.warned:
+            self.run.setdefault("stopped", self.warned)
         with p.stdout:
             out = p.stdout.read()
         self.step("player ended", p.returncode)
         try:
-            return p.returncode, json.loads(out.splitlines()[-1])
-        except (IndexError, ValueError):
-            return p.returncode, None
+            report = json.loads(out.splitlines()[-1])
+            if shot:                             # rb_tx_load.py prints this only if its cutoff was not needed
+                report = {"cutoff": "not needed", "result": "ok"} if p.returncode == 0 and "key_end_sample" in report else None
+            self.report = report if isinstance(report, dict) else None
+        except (IndexError, ValueError, TypeError):
+            pass
+
+    def must_cut(self):
+        """True unless the player says, having ended by itself, that no cut is needed or that one has succeeded."""
+        code, r = self.player.returncode, self.report
+        if code is None or code < 0 or not r:
+            return True
+        return not (r.get("cutoff") == "not needed" or r.get("cutoff") == "fired" and r.get("cut_command_succeeded") is True)
 
     def cut_now(self):
-        say("THE RECEIVED LEVEL IS NOT BACK. THE RADIO MAY STILL BE KEYED: SWITCH OFF ITS POWER")
+        """Cut first and report afterwards: a report that fails must not keep the FPGA from being reset."""
         command = ["sudo", "-n", *(NO_CUT if self.a.rehearse else CUT)]
-        code = -1
+        code, errors = -1, []
         for _ in range(3):
             try:
                 code = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=5).returncode
             except (OSError, subprocess.TimeoutExpired) as e:
-                say(f"cut command: {e}")
+                errors.append(f"cut command: {e}")
             if not code:
                 break
             time.sleep(0.5)
@@ -261,8 +344,69 @@ class Trial:
                     f.write(f"{now()} self_record.py cut\n")
             except OSError:
                 pass
+        self.cut_code = code
+        for text in errors:
+            say(text)
+        say("THE FPGA WAS CUT AT ONCE. THE CUT COMMAND " + ("SUCCEEDED" if not code else "FAILED")
+            + ". THE RADIO MAY STILL BE KEYED: SWITCH OFF ITS POWER")
         self.step("cut at once", code)
-        say("THE CUT COMMAND " + ("SUCCEEDED" if not code else "FAILED") + ". THE RADIO MAY STILL BE KEYED: SWITCH OFF ITS POWER")
+
+    # ---- the level while keyed ----
+
+    def keyed_level(self):
+        """The level received while keyed in dBFS, from a few seconds of the recording, or None."""
+        try:
+            iq = self.shot_samples() if self.a.tone_shot else self.tap_samples()
+            mean_sq = float((iq.astype(float) ** 2).sum()) / len(iq) if len(iq) >= RATE // 4 else 0
+            return round(10 * math.log10(mean_sq / FULL_SCALE**2), 2) if mean_sq else None
+        except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
+            say(f"level while keyed: {e}")
+            return None
+
+    def shot_samples(self):
+        import numpy as np
+        path = self.folder / "shot.iq"
+        meta = json.loads(Path(f"{path}.json").read_text())
+        begin = meta["key_start_sample"] + int(SKIP_S * RATE)
+        count = max(0, min(int(HEARD_S * RATE), meta["key_end_sample"] - int(0.1 * RATE) - begin))
+        return np.fromfile(path, "<i4", 2 * count, offset=8 * begin).reshape(-1, 2)
+
+    def tap_samples(self):
+        """What the radio sent from SKIP_S after the first keyed packet that the player sent. tap.bin.tx says when that was;
+        only its beginning is read, and of tap.bin only the records of that time."""
+        import numpy as np
+        size = rb_tap.RECORD_TX.size
+        first = last = None
+        with open(self.folder / "tap.bin.tx", "rb") as f:
+            while data := f.read(4096 * size):
+                for ns, _, kind, keyed in rb_tap.RECORD_TX.iter_unpack(data[:len(data) - len(data) % size]):
+                    if keyed and kind == rb_tap.DATA:
+                        first = first or ns
+                        if ns > first + (SKIP_S + HEARD_S) * 1e9:
+                            break
+                        last = ns
+                else:
+                    continue
+                break
+        if first is None:
+            raise ValueError("no keyed packet in the recording")
+        begin = first + int(SKIP_S * 1e9)
+        path = self.folder / "tap.bin"
+        with open(path, "rb") as f:
+            low, high = 0, os.path.getsize(path) // rb_tap.RECORD
+            total = high
+            while low < high:                    # the times of arrival only go up
+                middle = (low + high) // 2
+                f.seek(middle * rb_tap.RECORD)
+                if int.from_bytes(f.read(8), "little") < begin:
+                    low = middle + 1
+                else:
+                    high = middle
+            f.seek(low * rb_tap.RECORD)
+            dtype = np.dtype([("ns", "<u8"), ("p", "u1", rb_tap.SIZE)])
+            count = min(total - low, int(HEARD_S * RATE / rb_tap.PACKET))
+            block = np.frombuffer(f.read(count * rb_tap.RECORD), dtype)
+        return rb_tap.decode(block["p"][block["ns"] <= last])
 
     def kernel_log(self, since):
         try:
@@ -278,14 +422,15 @@ class Trial:
 
     def go(self):
         a = self.a
-        try:
-            source = rb_play.Source(str(a.file))
-            self.longest = rb_play.longest_seconds([source])
-            source.f.close()
-        except rb_play.FileRefused as e:
-            raise Refused(str(e)) from e
-        if self.longest > rb_play.KEY_CEILING:
-            raise Refused(f"{a.file.name} could stay keyed {self.longest:.0f} s, more than {rb_play.KEY_CEILING:.0f}")
+        if not a.tone_shot:
+            try:
+                source = rb_play.Source(str(a.file))
+                self.longest = rb_play.longest_seconds([source])
+                source.f.close()
+            except rb_play.FileRefused as e:
+                raise Refused(str(e)) from e
+            if self.longest > rb_play.KEY_CEILING:
+                raise Refused(f"{a.file.name} could stay keyed {self.longest:.0f} s, more than {rb_play.KEY_CEILING:.0f}")
         if not a.rehearse:
             check_station()
         lock = open(os.path.expanduser(LOCK), "a")
@@ -296,7 +441,7 @@ class Trial:
         a.out_dir.mkdir(parents=True, exist_ok=True)
         if (free := shutil.disk_usage(a.out_dir).free) < FREE_BYTES:
             raise Refused(f"{free / 1e9:.1f} GB free, at least {FREE_BYTES / 1e9:.0f} are needed")
-        stem = re.sub(r"[^A-Za-z0-9_-]", "-", a.file.stem)[:40]
+        stem = "tone-shot" if a.tone_shot else re.sub(r"[^A-Za-z0-9_-]", "-", a.file.stem)[:40]
         self.name = f"self-{datetime.datetime.now(datetime.timezone.utc):%Y%m%dT%H%M%S}-{stem}"
         self.folder = a.out_dir / self.name
         self.folder.mkdir()
@@ -315,35 +460,36 @@ class Trial:
                 raise Fault("no noise measurement before the run: see before.log")
             self.look()
             self.start_monitor()
-            self.start_tap(math.ceil(self.longest * (1 + CHECK_SHARE) + START_S + 60))     # it ends even if this program dies
-            player_code, report = self.play()
-            self.run.update(player_exit=player_code, cutoff=report and report.get("cutoff"),
-                            player_result=report and report.get("result"))
+            if not a.tone_shot:                  # the tap ends even if this program dies
+                self.start_tap(math.ceil(self.longest * (1 + CHECK_SHARE) + START_S + 60))
             try:
-                end = time.monotonic() + TAP_AFTER_S
-                while time.monotonic() < end:
-                    self.watch_helpers()
-                    time.sleep(0.1)
+                self.play()
             finally:
-                self.run["tap_exit"] = self.end(self.tap, "tap")
+                if self.player:                  # before anything else is waited for
+                    self.run.update(player_exit=self.player.returncode, cutoff=self.report and self.report.get("cutoff"),
+                                    player_result=self.report and self.report.get("result"))
+                    if self.must_cut():
+                        self.cut_now()
+            if self.tap:
+                try:
+                    end = time.monotonic() + TAP_AFTER_S
+                    while time.monotonic() < end:
+                        self.watch_helpers()
+                        time.sleep(0.1)
+                finally:
+                    self.run["tap_exit"] = self.end(self.tap, "tap")
             after_code, after = self.receive("after", AFTER_S)
             back = not after_code and after is not None and abs(after - before) <= LEVEL_DB
             self.run.update(level_before_dbfs=before, level_after_dbfs=after, level_back=back)
-            if not back:
-                self.cut_now()
-                code, result = 5, "the level did not come back: THE RADIO MAY STILL BE KEYED"
-            elif self.signum:
-                code, result = 1, f"interrupted by {signal.Signals(self.signum).name}"
-            elif player_code not in (0, 6) or not report or report.get("cutoff") != "not needed" or "stopped" in self.run:
-                result = f"the player ended with exit code {player_code}, cutoff {self.run['cutoff']}"
+            keyed, heard = None, True
+            if a.rehearse:
+                self.run["keyed_check"] = "skipped: the simulated radio's signal does not change with the key"
             else:
-                self.timer.cancel()
-                self.run["timer"] = "cancelled"
-                code, result = 0, "ok" if player_code == 0 else "ok, with underruns"
-                if "tap_died" in self.run or self.run["tap_exit"]:
-                    code, result = 3, "sent, but the tap failed: see tap.log"
-                elif "monitor_died" in self.run:
-                    result += "; the monitor died"
+                keyed = self.keyed_level()
+                heard = keyed is not None and keyed - before >= HEARD_DB
+                self.run["keyed_check"] = "heard" if heard else "NOT HEARD"
+            self.run["level_keyed_dbfs"] = keyed
+            code, result = self.judge(after, back, heard, keyed, before)
         except Interrupted as e:
             code, result = 1, f"interrupted by {e}"
         except (Fault, Refused, OSError) as e:
@@ -358,11 +504,46 @@ class Trial:
         if self.run["timer"] == "armed":
             say("The timer stays armed. In a rehearsal it does nothing." if a.rehearse else
                 f"The cut timer stays armed and resets the FPGA within {max(0, self.timer.end - time.monotonic()):.0f} s.")
+        elif self.run["timer"] == "not known":
+            say("It is not known whether the cut timer was taken away. THE RADIO MAY STILL BE KEYED if the player did not "
+                "unkey: if in doubt, SWITCH OFF ITS POWER")
         self.run.update(result=result, exit_code=code, ended=now())
         self.save()
         say(f"{'REHEARSAL, nothing was transmitted. ' if a.rehearse else ''}{result}. Files: {self.folder}")
         lock.close()
         return code
+
+    def judge(self, after, back, heard, keyed, before):
+        """(exit code, result) after the end checks. Takes the timer away only if all of them passed."""
+        player_code, cut_ok = self.run["player_exit"], self.cut_code == 0
+        sent = f"sent with underruns (the player ended with exit code {player_code})" if player_code == 6 else "ok"
+        if not back and not (cut_ok and after is None):          # a cut FPGA gives no level
+            self.cut_now()
+            return 5, "the level did not come back: THE RADIO MAY STILL BE KEYED"
+        if self.signum:
+            return 1, f"interrupted by {signal.Signals(self.signum).name}"
+        clean = player_code in (0, 6) and self.report and self.report.get("cutoff") == "not needed"
+        if self.cut_code is not None or not clean or "stopped" in self.run:
+            result = f"the player ended with exit code {player_code}, cutoff {self.run['cutoff']}"
+            if "stopped" in self.run:
+                result += f", stopped because: {self.run['stopped']}"
+            if self.cut_code is not None:
+                result += "; the FPGA was cut at once" if cut_ok else \
+                    "; THE CUT COMMAND FAILED: THE RADIO MAY STILL BE KEYED: SWITCH OFF ITS POWER"
+            return 3, result
+        if not heard:
+            level = "it could not be measured" if keyed is None else f"{keyed} dBFS, {before} before"
+            return 3, (f"{sent}, but the receiver did not hear the transmission (level while keyed: {level}), so the end "
+                       "check proves nothing" + ("; the tap failed: see tap.log" if "tap_died" in self.run else ""))
+        self.run["timer"] = "not known"          # until it is certain that it is gone
+        self.timer.cancel()
+        self.run["timer"] = "cancelled"
+        result = f"{sent}: no carrier heard after the end"
+        if "tap_died" in self.run or self.run.get("tap_exit"):
+            return 3, f"{result}, but the tap failed: see tap.log"
+        if "monitor_died" in self.run:
+            result += "; the monitor died"
+        return 0, result
 
 
 # ---- the monitor, a process of its own ----
@@ -413,25 +594,39 @@ def main(argv=None):
         monitor(argv[1])
         return 0
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
-    p.add_argument("file", type=Path, help="WAV to send")
+    p.add_argument("file", type=Path, nargs="?", help="WAV to send")
+    p.add_argument("--tone-shot", action="store_true", help="no file: a tone of 1233 Hz for 5 s with rb_tx_load.py")
     p.add_argument("--out-dir", type=Path, required=True)
     p.add_argument("--tx-freq", type=int, required=True, help="Hz")
     p.add_argument("--dummy-load-confirmed", action="store_true", help="passed on to the player: load on RF-OUT, no antenna")
-    p.add_argument("--rx-gain", type=int, default=-12, help="-12 to 48 dB (default -12)")
+    p.add_argument("--rx-gain", type=int, help="-12 to 48 dB; required for a real run (a rehearsal: -12)")
     p.add_argument("--rehearse", action="store_true", help="simulated radio; the cut command and the timer do nothing")
     a = p.parse_args(argv)
     if not a.rehearse and not a.dummy_load_confirmed:
         p.error("--dummy-load-confirmed is required")
+    if bool(a.file) == a.tone_shot:
+        p.error("give a FILE, or --tone-shot without one")
+    if a.rx_gain is None:
+        if not a.rehearse:
+            p.error("--rx-gain is required for a real run")
+        a.rx_gain = -12
     if not -12 <= a.rx_gain <= 48:
         p.error("--rx-gain must be -12 to 48")
     if not 1_800_000 <= a.tx_freq <= 30_000_000:
         p.error("--tx-freq must be 1.8 to 30 MHz")
-    a.file, a.out_dir = a.file.resolve(), a.out_dir.resolve()
+    a.file, a.out_dir = a.file and a.file.resolve(), a.out_dir.resolve()
+    trial = Trial(a)
     try:
-        return Trial(a).go()
+        return trial.go()
     except (Refused, Fault, OSError) as e:
-        print(f"REFUSED: {e}", file=sys.stderr)
-        return 2
+        if not trial.player:
+            say(f"REFUSED: {e}")
+            return 2
+        say(f"FAULT after the player was started: {e}. The cut timer: {trial.run['timer']}. If in doubt whether the radio "
+            "is keyed, SWITCH OFF ITS POWER")
+        return 3
+    finally:
+        rb_tx_load.wait_told(5)
 
 
 if __name__ == "__main__":

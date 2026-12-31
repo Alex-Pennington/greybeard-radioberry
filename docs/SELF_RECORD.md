@@ -63,24 +63,74 @@ $T/self_record.py ~/self-record/tone_300s_1233hz.wav --out-dir ~/self-record/reh
 
 The rehearsal must end with `ok` and a cancelled timer. It shows that `sudo`, the timer and the recorder work on this Pi, without keying the radio.
 
-Run 0, and then run 1 once for each gain `G`. The timer resets the FPGA if the Pi's programs fail; take it away only after `exit code 0`:
+**Before run 1, once, with nothing keyed: see that the timer's cut works.** In a second login arm it by hand for 10 s, then receive for 30 s:
+
+```
+sudo systemd-run --unit=cut-check --on-active=10 --timer-property=AccuracySec=100ms /usr/bin/pinctrl set 27 op dl
+$T/rb_rx.py --freq 10000000 --gain -12 --seconds 30 --out $D/cut-check.iq
+```
+
+It must say `every sample is -1`. If not, stop here. Then do [the restart](RB_PLAY.md#the-restart), and run 0 again.
+
+Run 0:
 
 ```
 $T/rb_rx.py --freq 10000000 --gain -12 --seconds 60 --out $D/run0.iq
-sudo systemd-run --unit=self-run1 --on-active=60 --timer-property=AccuracySec=100ms /usr/bin/pinctrl set 27 op dl
-$T/rb_tx_load.py --dummy-load-confirmed --tx-freq 10000000 --rx-freq 10000000 --drive 0 --amp 0.1 --tone 1233 --key 5 --gain G --out $D/run1_G.iq; echo "exit code $?"
-sudo systemctl stop self-run1.timer
-$T/tone_check.py $D/run1_G.iq --tone 1233
 ```
 
-Runs 2, 3 and 4, with the gain chosen in run 1. `setsid nohup` keeps a lost connection from ending the hour:
+**If run 0 does not pass, the procedure ends here. Key nothing.**
+
+Run 1, once for each gain `G`, lowest first:
+
+```
+$T/self_record.py --tone-shot --tx-freq 10000000 --rx-gain G --out-dir $D --dummy-load-confirmed
+$T/tone_check.py RUN/shot.iq --tone 1233
+```
+
+`RUN` is the folder that the last line of `self_record.py` names.
+The tone shot arms its own timer of 60 s and keys only if the timer is armed. It takes the timer away only after its end checks.
+Do not go on after an exit code that is not 0. `--rehearse` does the same with the simulated radio.
+
+Runs 2, 3 and 4, with the gain chosen in run 1. `setsid nohup` keeps a lost connection from ending the hour, and `tail -F` shows what the runner says:
 
 ```
 setsid nohup $T/self_record.py FILE --out-dir $D --tx-freq 10000000 --rx-gain G --dummy-load-confirmed > $D/last.log 2>&1 &
+tail -F $D/last.log
 ```
 
-`self_record.py` fixes drive 0 and peak 0.1. A systemd timer resets the FPGA about 30 s after the latest planned end, whatever the programs do. It is taken away only if
-the player ended well and the received level is back at the noise. To stop a run early: `pkill -TERM -f self_record.py`; the player unkeys, the timer stays armed and the Pi has to be restarted.
+The runner also shows the player's warnings there. In a real run, a player without real time priority or locked memory is stopped, and the run ends as a fault.
+
+**While the radio keys, one person has to be able to switch off the Pi's power.**
+
+`self_record.py` fixes drive 0 and peak 0.1. A systemd timer resets the FPGA about 30 s after the latest planned end once the player has written its log.
+If the runner dies while the player still reads the file, the timer acts up to about 15 minutes after the end of an hour.
+The timer is taken away only if the player ended well, the level received while keyed was at least 20 dB above the level before, and the level afterwards is back at the noise.
+A good result reads `no carrier heard after the end`. That is not proof that the radio unkeyed.
+The pass rule for run 2 and 3 reads the player's own exit code, `player_exit` in `run.json`. A run that says exit code 6 had underruns.
+The runner refuses a real run while a `self-*`, `hours-*` or `bench-*` timer is active.
+If the player ends by a signal, gives no report or does not say that no cut was needed or that its cut succeeded, the runner resets the FPGA at once.
+
+To stop a run early:
+
+```
+pkill -TERM -f '[s]elf_record.py'
+```
+
+The player unkeys, the timer stays armed and the Pi has to be restarted. If the player is not gone after 5 s:
+
+```
+pkill -TERM -f '[r]b_play.py'
+```
+
+If that fails too, **switch off the power**.
+
+### After every start of the Pi
+
+The real drive level may not be known after a start. The radio program sends only registers that differ from its own start values, so "drive 0" may never be sent.
+This is read in the source and not proven; it may be the cause of [issue 6](https://github.com/Alex-Pennington/greybeard-radioberry/issues/6).
+
+So after every start of the Pi, do a tone shot at the chosen gain and compare its keyed level (`level_keyed_dbfs` in `run.json`) with that of the first one.
+**Stop if they differ by more than 6 dB.** The load must stand 20 dB more than expected.
 
 On the analysing computer, after copying the run's folder:
 
@@ -123,7 +173,7 @@ The ALE scan is stopped with `run_ale.sh stop` only if it runs, not disabled.
 
 After the last run, or whenever the trial is broken off:
 
-1. No key: the last unkeyed receive session is back at the noise level, no `rb_play`, `rb_cutoff` or `rb_tap` process, no `self-*` or `hours-*` timer.
+1. No key: the last unkeyed receive session is back at the noise level (no carrier heard), no `rb_play`, `rb_cutoff` or `rb_tap` process, no `self-*` or `hours-*` timer.
 2. Copy the recordings to the computer that analyses them, compare SHA-256, then delete them on the Pi. They are not published.
 3. Units back as they were. If the FPGA was cut: restart the Pi, then receive for 60 s.
 4. Compare with the state written down before. Leave the Pi running.
