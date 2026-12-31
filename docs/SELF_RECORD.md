@@ -1,7 +1,8 @@
 # Trial: the Radioberry records its own transmission
 
 Can the [99 hours](HOURS_99.md) be sent and recorded by the Pi 4 alone, without the SDRplay? This page is the plan and the pass rules.
-**The rules were written before the first run and are not changed after it.** Status: nothing here has run on the real radio.
+**The rules were written before the first run and are not changed after it.** Status: runs 0 to 3 were done on 2026-12-31. Runs 2 and 3 failed, so run 4 was not done:
+the player's own calculation stalls the radio program ([#35](https://github.com/Alex-Pennington/greybeard-radioberry/issues/35)). Change that before another try.
 
 ## How
 
