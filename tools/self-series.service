@@ -5,6 +5,10 @@
 
 [Unit]
 Description=One modem hour after another into a dummy load, recorded by the radio itself
+# At a shutdown systemd stops units in the opposite order. So this one ends first: the player unkeys through the radio program
+# and the checks can still hear the radio. Without this, the radio program could be gone while the radio is keyed. A name that is
+# not installed does no harm.
+After=rb-driver.service rb-host.service
 AssertPathExists=/run/self-series.env
 
 [Service]

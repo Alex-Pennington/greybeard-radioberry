@@ -182,6 +182,8 @@ class Base(unittest.TestCase):
             quit.set()
             t.join()
 
+    REAL = "--expected-dbfs", "-14", "--restarted-ok"           # the stand-in's tone shot is received at 0.2 of full scale
+
     def go(self, *extra, code=0, keeper=True, how="--rehearse"):
         with self.keeper() if keeper else contextlib.nullcontext():
             return self.end(self.start(*extra, how=how), code)
@@ -333,6 +335,11 @@ class Run(Base):
                     os.kill(int(f.name), signal.SIGKILL)
         p.wait()
         self.assertEqual((self.kinds(), self.armed()), ([("75S", "unfinished")], ["key"]))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self_series.main([x for x in self.arguments(how="--plan") if x != "--dummy-load-confirmed"])
+        for text in (self.person("status"), out.getvalue()):
+            self.assertRegex(text, "WARNING: self-.*-75S: .*NOT EXAMINED FOR A LOSS")
         self.assertIn("is armed", self.go(code=2))
         for f in self.d.glob("armed-*"):
             f.unlink()
@@ -356,7 +363,7 @@ class Run(Base):
 
     def test_a_folder_holds_one_series(self):
         self.go()
-        out = self.go(code=2, how="--transmit")
+        out = self.go(code=2, *self.REAL, how="--transmit")
         self.assertIn("begun with other options", out)
 
     def test_a_changed_file_is_not_sent(self):
@@ -524,27 +531,65 @@ class Run(Base):
 
     def test_a_restart_of_the_pi(self):
         with mock.patch.dict(os.environ, KEYED_AMP="0.2"):
-            self.go("--modes", "75S", how="--transmit")
+            level = self.REAL[:2]
+            self.assertIn("does not say when", self.go(*level, code=2, how="--transmit"))       # a new folder
+            self.go("--modes", "75S", *self.REAL, how="--transmit")
         self.assertEqual(self.sent(), ["75S"])
         (self.d / "boot_id").write_text("boot-2\n")
-        self.assertIn("--restarted-ok", self.go(code=2, how="--transmit"))
+        self.assertIn("--restarted-ok", self.go(*level, code=2, how="--transmit"))
         self.assertEqual(self.sent(), ["75S"])
-        self.go("--restarted-ok", how="--transmit")
+        self.go(*self.REAL, how="--transmit")
         self.assertEqual(self.sent(), ["75S", "75L"])
         self.assertEqual(len(sorted(self.out.glob("self-*-tone-shot"))), 2)
-        self.go(how="--transmit")                                   # the same boot: once is enough
+        self.go(*level, how="--transmit")                           # the same boot: once is enough
 
-    def test_the_tone_shot_is_compared_with_the_first(self):
-        self.go("--modes", "75S", how="--transmit")
+    def test_a_tone_shot_at_the_wrong_level(self):
+        """20 dB too strong: the first one of a folder stops too, and another folder does not help."""
+        for name in ("out", "new"):
+            self.out = self.d / name
+            self.go("--expected-dbfs", "-34", "--restarted-ok", code=3, how="--transmit")
+            self.assertIn("more than 6 dB from the -34.0 given", self.stop_text())
+            self.assertEqual((self.sent(), self.armed()), ([], []))
+        self.person("resume", "--after-fault")
+        self.assertIn("other options", self.go(*self.REAL, code=2, how="--transmit"))           # another value in the same folder
+        self.assertEqual(self.sent(), [])
+
+    def test_a_later_tone_shot_at_the_wrong_level(self):
+        self.go("--modes", "75S", *self.REAL, how="--transmit")
         with mock.patch.dict(os.environ, KEYED_AMP="0.05"):         # 12 dB less
-            self.go(code=3, how="--transmit")
-        self.assertIn("more than 6 dB from the reference", self.stop_text())
+            self.go(*self.REAL, code=3, how="--transmit")
+        self.assertIn("more than 6 dB from the -14.0 given", self.stop_text())
         self.assertEqual(self.sent(), ["75S"])
+
+    def test_transmit_needs_the_expected_level(self):
+        for value in ([], ["--expected-dbfs", "nan"], ["--expected-dbfs", "70.5"]):
+            self.assertIn("--transmit needs --expected-dbfs", self.go(*value, code=2, how="--transmit"))
+        self.assertFalse(self.out.exists())
+
+    def test_one_series_on_the_radio(self):
+        """Also if it works in another folder."""
+        p = self.start(*self.REAL, how="--transmit")
+        self.until(self.doing("waiting for the receipt"))
+        first, self.out = self.out, self.d / "other"
+        self.assertIn("another self_series.py --transmit runs", self.go(*self.REAL, code=2, how="--transmit"))
+        self.out = first
+        p.send_signal(signal.SIGTERM)
+        self.end(p, 1)
+
+    def test_the_rest_comes_before_the_tone_shot(self):
+        now = time.clock_gettime(time.CLOCK_BOOTTIME)
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        (self.d / ".rb_play_rest.json").write_text(json.dumps({"boot": boot, "until": now + 8, "rest": 8}))
+        p = self.start("--modes", "75S", *self.REAL, how="--transmit")
+        self.until(lambda: list(self.out.glob("self-*-tone-shot")))
+        self.assertGreaterEqual(time.clock_gettime(time.CLOCK_BOOTTIME), now + 8)
+        with self.keeper():
+            self.assertIn("tone shot: resting", self.end(p, 0))
 
     def test_the_level_of_an_hour_is_compared_with_the_tone_shot(self):
         self.player(file_rms=0.02)                                  # so 14 dB less are expected than are received
-        self.go(code=3, how="--transmit")
-        self.assertIn("dB from the", self.stop_text())
+        self.go(*self.REAL, code=3, how="--transmit")
+        self.assertIn("level while keyed", self.stop_text())
         self.assertEqual(self.kinds(), [("75S", "not counted")])
 
     def test_nothing_is_keyed_if_receive_only_does_not_pass(self):
@@ -617,6 +662,9 @@ class WithoutTheProtection(unittest.TestCase):
         self.fails("test_a_receipt_with_another_sha256", WITHOUT="receipt")
         self.fails("test_a_receipt_with_a_loss", WITHOUT="receipt")
 
+    def test_level(self):
+        self.fails("test_a_tone_shot_at_the_wrong_level", WITHOUT="level")
+
     def test_timer(self):
         self.fails("test_each_hour_has_its_timers_of_the_right_length", NO_ARM="1")
         self.fails("test_everything_is_killed_in_an_hour", NO_ARM="1")
@@ -638,6 +686,8 @@ def without_protections():
         self_series.stop_text = lambda out_dir: None
     if env("WITHOUT") == "receipt":
         self_series.Series.wait_for_receipt = lambda self, hour: {"sha256": None}
+    if env("WITHOUT") == "level":
+        self_series.shot_flaw = lambda level, expected: None
     if env("ALWAYS_CANCEL"):
         judge = self_record.Trial.judge
 

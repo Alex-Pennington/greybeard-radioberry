@@ -104,6 +104,19 @@ wait_for 60 no_runner
 last killed 'r["exit_code"] == 0 and r["timer"] == "cancelled" and p["result"] == "ok"'
 no_timer
 
+echo "=== the series program is killed, then the hour is stopped with the command of the manual"
+python3 -u tools/self_series.py $(args now) --modes 75L & pid=$!
+wait_for 180 keyed
+kill -KILL $pid
+wait $pid || true
+sleep 5
+pkill -TERM -f '[s]elf_record.py'
+wait_for 30 no_runner
+last now 'r["exit_code"] == 1 and r["level_back"] and r["timer"] == "armed" and p["result"] == "interrupted by SIGTERM" and p["cutoff"] == "not needed"'
+timer=$(timers | cut -d' ' -f1)
+wait_for 90 no_timer
+fired "$timer"
+
 echo "=== the series program and self_record.py are killed: the timer acts without them"
 python3 -u tools/self_series.py $(args both) --modes 75S & pid=$!
 wait_for 180 keyed

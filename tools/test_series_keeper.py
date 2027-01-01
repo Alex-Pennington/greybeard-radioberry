@@ -167,6 +167,10 @@ class Base(unittest.TestCase):
         signal.signal(signal.SIGTERM, old)
         return code, out.getvalue()
 
+    def object(self):
+        return sk.Keeper(mock.Mock(pi=None, store=None, pi_dir=str(self.pi), store_dir=str(self.store), store_tools=str(HERE),
+                                   bundle=str(self.bundle), set=str(self.set), store_free_gb=0, copy_hours=1))
+
     def read(self, *path):
         return sk.load(self.d.joinpath(*path))
 
@@ -361,6 +365,74 @@ class Keep(Base):
         self.assertEqual(self.keeper()[0], 0)
         self.all_done(sha)
 
+    def test_one_hour_that_fails_does_not_block_the_others(self):
+        """The second is decoded all the same, the third gets no receipt, and the Pi is left alone while it sends."""
+        import time
+        names = [f"self-20261231T00000{i}-600S" for i in range(3)]
+        for name in names[:2]:
+            make_hour(self.pi, name, self.wav)
+        keeper, real = self.object(), sk.Keeper.on_store
+
+        def no_pack(keeper, op, *args, **kw):
+            if op == "pack" and names[0] in args[0]:
+                raise sk.Trouble("the store: x")
+            return real(keeper, op, *args, **kw)
+        with mock.patch.object(sk.Keeper, "on_store", no_pack), contextlib.redirect_stdout(io.StringIO()):
+            (self.pi / "now.json").write_text(json.dumps({"doing": "sending", "until": time.time() + 1000}))
+            with self.assertRaisesRegex(sk.Trouble, "the store: x"):
+                keeper.turn()
+            self.assertGreater(keeper.quiet_until, time.monotonic() + 900)
+            self.assertTrue(self.read("pi", "decoded", f"{names[1]}.json")["exact"])
+            with mock.patch.object(keeper, "on_pi", side_effect=AssertionError("it logged in")):
+                keeper.turn()
+            (self.pi / "now.json").unlink()
+            keeper.quiet_until = 0
+            make_hour(self.pi, names[2], self.wav)
+            with self.assertRaisesRegex(sk.Trouble, f"no receipt for it: {names[0]} could not be packed or decoded: the store: x"):
+                keeper.turn()
+        self.assertIsNone(self.receipt(names[2]))
+        with contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(sk.Trouble):
+                keeper.turn()                                                       # packs and decodes the first one now
+            keeper.turn()
+        self.assertEqual((self.receipt(names[2])["verdict"], keeper.failed, self.stop_text()), ("clean", {}, None))
+
+    def test_a_failure_is_known_after_a_restart(self):
+        """The decoder gave no result. The keeper is started again and the next hour comes: no receipt until the first is decoded."""
+        make_hour(self.pi, self.name, self.wav)
+        self.decoder("killed")
+        self.assertEqual(self.keeper()[0], 1)
+        second = "self-20261231T000009-600S"
+        make_hour(self.pi, second, self.wav)
+        self.assertEqual(self.keeper()[0], 1)
+        self.assertIsNone(self.receipt(second))
+        self.assertIn("could not be packed or decoded", self.read("store", "keeper-status.json")["error"])
+        self.decoder("exact")
+        self.keeper()
+        self.assertEqual(self.keeper()[0], 0)
+        self.assertEqual(self.receipt(second)["verdict"], "clean")
+
+    def test_too_many_hours_wait_for_their_decode(self):
+        keeper = self.object()
+        hour = dict(verdict={"verdict": "clean"}, packed=True, decode=None, failed=None)
+        hours = {n: dict(hour) for n in "abcd"}
+        self.assertIn("3 hours wait", keeper.behind("d", hours))
+        hours["a"]["decode"] = {"exact": True}
+        self.assertIsNone(keeper.behind("d", hours))
+        keeper.a.bundle = None                                                      # nothing is decoded, so nothing waits
+        hours["a"]["decode"] = None
+        self.assertIsNone(keeper.behind("d", hours))
+
+    def test_a_decode_cut_off_while_it_unpacks(self):
+        """Half a tap.bin and half of the converted files are left."""
+        sha = make_hour(self.pi, self.name, self.wav)
+        self.assertEqual(self.keeper(bundle=False)[0], 0)
+        folder = self.store / self.name
+        (folder / "tap.bin").write_bytes(b"half")
+        (folder / "converted.part").mkdir()
+        self.assertEqual(self.keeper()[0], 0)
+        self.all_done(sha)
+
     def test_a_decoder_that_comes_later(self):
         sha = make_hour(self.pi, self.name, self.wav)
         self.assertEqual(self.keeper(bundle=False)[0], 0)
@@ -407,6 +479,17 @@ class Losses(Base):
         self.assertIn("no --set", self.verdict(wav, signals=False)[0])
         verdict, figures = self.verdict(wav, change=self.mute(1.9, 20))
         self.assertIn("1 falls of the level by more than 20 dB, the first at 1.9", verdict)
+
+    def test_noise_that_would_hide_a_loss(self):
+        def noise(dbfs):
+            def change(iq):
+                return iq + np.rint(np.random.default_rng(9).normal(size=iq.shape) * 10 ** (dbfs / 20) * 2**23 / np.sqrt(2)).astype(np.int64)
+            return change
+        self.assertEqual(self.verdict(change=noise(-102))[0], "clean")
+        verdict, figures = self.verdict(change=noise(-96))
+        self.assertIn("a loss could not be seen", verdict)
+        self.assertAlmostEqual(figures["noise_dbfs"], -95.9, delta=1)
+        self.assertIn("no noise before the signal", self.verdict(before_s=0.05)[0])
 
     def test_a_late_packet(self):
         self.assertEqual(self.verdict(wait_ms=8)[0], "clean")

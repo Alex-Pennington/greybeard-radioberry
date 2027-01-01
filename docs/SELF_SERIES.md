@@ -38,9 +38,12 @@ The real series runs as a service, so that a lost connection does not end it. On
 to `/etc/systemd/system/`, run `sudo systemctl daemon-reload`. Then:
 
 ```
-echo "SELF_SERIES_ARGS=$S $O --transmit --dummy-load-confirmed" | sudo tee /run/self-series.env
+echo "SELF_SERIES_ARGS=$S $O --transmit --expected-dbfs -70.5 --dummy-load-confirmed --restarted-ok" | sudo tee /run/self-series.env
 sudo systemctl start self-series; journalctl -fu self-series
 ```
+
+`--expected-dbfs` is the level of a good tone shot at this gain: -70.5 at gain -12 in the trial. `--restarted-ok` says that somebody has looked at the load and the power since
+the Pi was last started. A new folder and each restart of the Pi need it.
 
 **It never starts by itself.** After a restart of the Pi the options are gone too.
 
@@ -61,18 +64,23 @@ On the Pi. All of them let the hour that is on the air come to its end.
 ~/tools/self_series.py resume ~/self-series       # take both back. After stop also: start the service again
 ```
 
-To stop **now**: `sudo systemctl stop self-series`. The player unkeys, the hour is lost, the timer stays armed and resets the FPGA. Restart the Pi after that.
-If the radio does not stop: switch off the power.
+To stop **now**: `sudo systemctl stop self-series`. If `self_series.py` was killed and the hour still runs (`status` says so), that command does nothing. Then:
+
+```
+pkill -TERM -f '[s]elf_record.py'
+```
+
+With both, the player unkeys, the hour is lost, the timer stays armed and resets the FPGA. Restart the Pi after that. **If the radio does not stop: switch off the power.**
 
 ## What happens
 
 At every start:
 
-1. It refuses if an earlier hour still runs, or a `self-*` timer is armed. With `--transmit` also for everything that `self_record.py` refuses.
-2. After a restart of the Pi it wants `--restarted-ok`: power was lost, so somebody has to look at the bench first.
+1. It refuses if an earlier hour still runs, another series uses the radio, or a `self-*` timer is armed. With `--transmit` also for everything that `self_record.py` refuses.
+2. After a restart of the Pi, and for a new folder, it wants `--restarted-ok`: power was lost, so somebody has to look at the bench first.
 3. Hours that ended while it was not there are judged and get their receipt.
-4. 60 s receive only: the samples change, no gap, 47,900 to 48,100 per second. If not, nothing is keyed.
-5. One tone shot. The first one in a folder becomes the reference; **compare it yourself with the trial: -70.5 dBFS at gain -12**. Later ones must be within 6 dB of it.
+4. The player's rest after an earlier hour. 60 s receive only: the samples change, no gap, 47,900 to 48,100 per second. If not, nothing is keyed.
+5. One tone shot. **Each one, the first too, must be within 6 dB of `--expected-dbfs`.** If not, it stops. A folder keeps this value: another one is refused there.
 
 For each mode, in the order of the numbers:
 
@@ -83,10 +91,10 @@ For each mode, in the order of the numbers:
 4. It waits for the receipt. If the receipt has the SHA-256 of this hour's `tap.bin` and says "clean", the hour counts, and only `tap.bin` is deleted on the Pi.
 
 **The expected level.** The player gives every file the same peak as the tone shot, so a modem signal is weaker by its crest factor. The player's check measures that. For run 4 this gives
--74.2 dBFS, and -74.2 was received. In the 99 signals the 2 s that are measured differ from the whole file by up to 0.5 dB.
+-74.2 dBFS, and -74.2 was received. It is calculated from `--expected-dbfs`. In the 99 signals the 2 s that are measured differ from the whole file by up to 0.5 dB.
 
-The keeper calls an hour clean if: the copy, read back from the disk, has the right SHA-256; no packet is missing; no packet came more than 12 ms after the one before; no gap; nothing clipped; the time on the air
-is the length of the file within 60 ms; and from 0.5 s after the start to the end no 1 ms window of the I/Q is more than 20 dB below the median, **unless the sent file has the same dip**.
+The keeper calls an hour clean if: the copy, read back from the disk, has the right SHA-256; no packet is missing; no packet came more than 12 ms after the one before; no gap; nothing clipped; the noise before the signal is
+at least 25 dB below it, because a fall could not be seen otherwise (run 4: 32 dB; the weakest signals, D12: about 29 dB); the time on the air is the length of the file within 60 ms; and from 0.5 s after the start to the end no 1 ms window of the I/Q is more than 20 dB below the median, **unless the sent file has the same dip**.
 
 That last part is needed. The signals' own deepest 1 ms windows, below the median:
 
@@ -103,6 +111,9 @@ With the noise of the receiver a D12 hour can pass 20 dB without any loss. The k
 After the receipt, while the next hour is sent, the store packs `tap.bin` with `zstd -3`, unpacks it again to compare the SHA-256, deletes the raw file, and decodes.
 **If the decoder does not say `EXACT`, the keeper writes STOP on the Pi**: the series ends after the hour that is on the air.
 
+**Decoding may not fall far behind.** If an hour could not be packed or decoded, or more than 2 clean hours wait for their decode, the next hours are still copied and looked at, but a clean one gets no
+receipt. The reason is in the keeper's output and in `keeper-status.json` on the store. What failed is tried again; only after "no result" of the decoder the keeper has to be started again.
+
 The keeper does not log in to the Pi while an hour is on the air, except for a moment when a decode has ended, to write the result.
 
 ## After a stop
@@ -115,11 +126,13 @@ The keeper does not log in to the Pi while an hour is on the air, except for a m
 | `underruns`, `lost`, `missing`, `dropped`, `falls of the level`, `waits of more than` | A loss: what the series looks for. Keep the recording. The count of clean hours begins again |
 | `level while keyed`, `tone shot was received at` | Look at the load, the cable and the drive ([why](SELF_RECORD.md#after-every-start-of-the-pi)). Do not go on before it is explained |
 | `receive only did not pass` | Nothing was keyed. Usually the FPGA was reset: restart the Pi |
-| `no receipt` | Look at the keeper: network, space on the store. The hour is not lost |
+| `no receipt` | Look at the keeper's output or `keeper-status.json`: network, space on the store, a decode that failed. The hour is not lost |
 | `another SHA-256` | Delete that receipt; the keeper writes it again |
 | `not decoded exactly` | The recording was clean, the decoder failed. Look at `decoded/` on the store. The mode is sent again if you go on |
 | `could not be decoded` | The decoder gave no result, for example without enough memory. Start the keeper again: it tries again |
 | `GB free` | Make room. `--plan` shows recordings of hours that do not count, with the command to delete them. Nothing else deletes them |
+
+If `status` or `--plan` says `WARNING: ... NOT EXAMINED FOR A LOSS`, the hour has no whole `run.json`: power was lost, a program was killed, or the file is damaged. Nothing has judged it.
 
 ### If something is killed or the power fails
 
@@ -128,7 +141,7 @@ The keeper does not log in to the Pi while an hour is on the air, except for a m
 | The connection to the Pi is lost | Nothing. The service goes on, and the keeper tries again every 30 s. Without a receipt for 4 hours the series stops |
 | `self_series.py` is killed | `self_record.py` goes on alone: the hour ends, the player unkeys, the checks are done, and only then is the timer taken away. The next start counts this hour |
 | `self_record.py` is killed too | The player is a program of its own and should end the hour and unkey. In any case the timer stays and resets the FPGA about 30 s after the planned end |
-| The Pi restarts | Nothing starts. The hour is not counted, its `tap.bin` is kept. Do the [restart steps](RB_PLAY.md#the-restart), look at the bench, give the same command with `--restarted-ok` |
+| The Pi restarts | Nothing starts. The hour is not counted, its `tap.bin` is kept. Do the [restart steps](RB_PLAY.md#the-restart), look at the bench, give the same command again. `status` warns of the hour that was cut off |
 | The keeper is stopped or killed | Start it again. A copy that was not finished begins again |
 
 ## Clean hours in a row
@@ -162,5 +175,6 @@ Calculated from the lengths of the 78 signals that are left, C4800S to D13L, and
 - That the player ends its hour when `self_series.py` and `self_record.py` are both killed. In a rehearsal the simulated radio ends with `self_record.py`, so only the timer was seen to act.
 - That the keeper's login after a decode, while an hour is on the air, disturbs nothing.
 - Dips of D12M and of the modes that were not measured for a whole hour. They are compared with the sent file too.
-- A loss of less than 20 dB, or shorter than a millisecond. Only the decoder can see it.
+- Losses that the keeper calls clean. **Only the decoder can see these:** any loss in the first 0.5 s of the signal (65 ms were tried there); up to about 34 ms missing at the very start or end,
+  because the length may differ by 60 ms; a fall of less than 20 dB, or shorter than a millisecond.
 - Everything that [the trial cannot prove](SELF_RECORD.md#what-this-trial-cannot-prove): the receiver hears the board, not the connector.

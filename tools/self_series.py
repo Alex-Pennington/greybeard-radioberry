@@ -4,7 +4,8 @@ timer that resets the FPGA. docs/SELF_SERIES.md.
 
     self_series.py SET --out-dir DIR --tx-freq HZ --rx-gain G --plan                                what is done and what is left
     self_series.py SET --out-dir DIR --tx-freq HZ --rx-gain G --dummy-load-confirmed --rehearse     a simulated radio
-    self_series.py SET --out-dir DIR --tx-freq HZ --rx-gain G --dummy-load-confirmed --transmit     THE REAL RADIO
+    self_series.py SET --out-dir DIR --tx-freq HZ --rx-gain G --dummy-load-confirmed --transmit --expected-dbfs DBFS
+                                                                                                    THE REAL RADIO
 
     self_series.py status DIR        what is done, what runs, when it ends, what is left
     self_series.py pause DIR         finish this hour, then wait
@@ -18,7 +19,7 @@ DIR is the memory. The same command goes on after any stop. DIR holds:
     not-counted/NAME.json     this hour does not count, and why
     decoded/NAME.json         from series_keeper.py: what the decoder said
     STOP, PAUSE               see above. Any fault makes STOP, with the reason in it
-    series.json, now.json, reference.json, boot.json, self_record.log
+    series.json, now.json, boot.json, self_record.log
 
 Exit codes: 0 all sent, 1 interrupted, 2 refused before anything was sent, 3 stopped: see DIR/STOP.
 """
@@ -48,6 +49,7 @@ from bench_run import Interrupted, Refused, say  # noqa: E402
 CHILD = [sys.executable, str(HERE / "self_record.py")]
 RX = HERE / "rb_rx.py"
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+LOCK = "~/.self_series.lock"                # one series on the real radio, whatever its folder
 POLL_S = 3.0
 RECEIVE_S = 60                              # receive only, at every start
 RATE_OK = 47900, 48100                      # samples per second in it
@@ -150,7 +152,7 @@ def streak(found):
     return n
 
 
-def flaw(hour, sha256, reference_dbfs):
+def flaw(hour, sha256, tone_dbfs):
     """Why this hour is not good, or None. Everything comes from the files that the hour left."""
     run, tap = hour.run, read(hour.folder / "tap.bin.json")
     logs = [read(f) for f in hour.folder.glob("rb_play_*.json")]
@@ -181,15 +183,23 @@ def flaw(hour, sha256, reference_dbfs):
         return None
     if run.get("keyed_check") != "heard":
         return f"the transmission was not heard: {run.get('keyed_check')}"
-    return level_flaw(run.get("level_keyed_dbfs"), player, reference_dbfs)
+    return level_flaw(run.get("level_keyed_dbfs"), player, tone_dbfs)
 
 
-def level_flaw(found, player, reference_dbfs):
+def shot_flaw(level, expected):
+    """Every tone shot, the first one too, against the level that a person gave."""
+    if not isinstance(level, (int, float)):
+        return "the tone shot has no level"
+    if not abs(level - expected) <= LEVEL_DB:
+        return f"the tone shot was received at {level} dBFS, more than {LEVEL_DB} dB from the {expected} given with --expected-dbfs"
+
+
+def level_flaw(found, player, tone_dbfs):
     """The player gives every file the same peak as the tone shot. A tone's mean is its peak; a modem signal's mean is lower
     by the crest factor, which the player's check of the file has measured. So each mode has its own expected level. In run 4
     this came within 0.1 dB, and in all 99 signals the 2 s that are measured are within 0.6 dB of the whole file."""
     try:
-        expected = reference_dbfs + 20 * math.log10(player["file_rms"] / player["file_peak"])
+        expected = tone_dbfs + 20 * math.log10(player["file_rms"] / player["file_peak"])
         if abs(found - expected) <= LEVEL_DB:
             return None
         return f"level while keyed: {found} dBFS, more than {LEVEL_DB} dB from the {expected:.1f} expected from the tone shot"
@@ -212,6 +222,7 @@ class Series:
         self.a, self.dir, self.rows, self.signum, self.doing_now = a, a.out_dir, rows, None, None
         self.sha256 = sha256                    # {mode: that of its WAV} of the whole set
         self.how = "rehearse" if a.rehearse else "transmit"
+        self.expected = None if a.rehearse else a.expected_dbfs     # of a tone shot, given by a person. Nothing here changes it
 
     # ---- waiting: every wait goes through look() ----
 
@@ -254,6 +265,12 @@ class Series:
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Refused("another self_series.py works in this folder") from None
+        if not self.a.rehearse:
+            self.radio_lock = open(os.path.expanduser(LOCK), "a")
+            try:
+                fcntl.flock(self.radio_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Refused("another self_series.py --transmit runs, in another folder") from None
         with open(os.path.expanduser(self_record.LOCK), "a") as f:
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)        # let go again at the end of this block
@@ -271,14 +288,15 @@ class Series:
 
     def same_as_before(self):
         """One folder holds one series: the levels and the counts in it must be comparable."""
-        mine = {"how": self.how, "tx_freq": self.a.tx_freq, "rx_gain": self.a.rx_gain}
+        mine = {"how": self.how, "tx_freq": self.a.tx_freq, "rx_gain": self.a.rx_gain, "expected_dbfs": self.expected}
         before = read(self.dir / "series.json")
         if before and (other := {k: before.get(k) for k, v in mine.items() if before.get(k) != v}):
             raise Refused(f"this folder was begun with other options: {other}. Use another --out-dir")
         boot, last = BOOT_ID.read_text().strip(), read(self.dir / "boot.json")
-        if last and last.get("boot_id") != boot and not self.a.rehearse and not self.a.restarted_ok:
-            raise Refused("the Pi was restarted since the last start, so power was lost and the bench may have changed. Look at "
-                          "the load on RF-OUT, then add --restarted-ok")
+        if (last or {}).get("boot_id") != boot and not self.a.rehearse and not self.a.restarted_ok:
+            raise Refused(("the Pi was restarted since the last start, so power was lost and the bench may have changed" if last else
+                           "this folder does not say when the Pi was last started") +
+                          ". Look at the load on RF-OUT, then add --restarted-ok")
         rb_play.write_json(str(self.dir / "boot.json"), {"boot_id": boot, "utc": utc()})
         rb_play.write_json(str(self.dir / "series.json"), {**mine, "modes": [[r["mode"], r["key_s"]] for r in self.rows]})
         for name in ("receipt", "counted", "not-counted", "decoded"):
@@ -287,6 +305,8 @@ class Series:
     # ---- the start procedure of docs/SELF_RECORD.md ----
 
     def begin(self):
+        self.rest("tone shot")                  # now, because self_record.py would wait for it in the tone shot's own time
+        self.gate()
         self.doing("receive only", seconds=RECEIVE_S + 60)
         self.receive_only()
         self.gate()
@@ -332,26 +352,12 @@ class Series:
         run = read(folder / "run.json") if folder else None
         if code or not run or run.get("timer") != "cancelled":
             raise Fault(f"the tone shot failed (exit code {code}): {self.last_line()}")
-        level, path = run.get("level_keyed_dbfs"), self.dir / "reference.json"
         if self.a.rehearse:
             return say("tone shot: done. Its level means nothing in a rehearsal")
-        if not isinstance(level, (int, float)):
-            raise Fault("the tone shot has no level")
-        if not path.exists():
-            rb_play.write_json(str(path), {"level_keyed_dbfs": level, "folder": folder.name, "utc": utc()})
-            return say(f"tone shot: {level} dBFS while keyed. This is now the reference of this series. COMPARE IT with the trial's")
-        reference = self.reference()
-        if abs(level - reference) > LEVEL_DB:
-            raise Fault(f"the tone shot was received at {level} dBFS, more than {LEVEL_DB} dB from the reference {reference}")
-        say(f"tone shot: {level} dBFS while keyed, reference {reference}")
-
-    def reference(self):
-        if self.a.rehearse:
-            return None
-        found = (read(self.dir / "reference.json") or {}).get("level_keyed_dbfs")
-        if not isinstance(found, (int, float)):
-            raise Fault("reference.json cannot be read")
-        return found
+        level = run.get("level_keyed_dbfs")
+        if why := shot_flaw(level, self.expected):
+            raise Fault(why)
+        say(f"tone shot: {level} dBFS while keyed, expected {self.expected}")
 
     # ---- hours that have ended ----
 
@@ -360,7 +366,7 @@ class Series:
         for hour in hours(self.dir):
             self.look()
             if hour.kind == "ended":
-                if why := flaw(hour, self.sha256.get(hour.mode, "in the set"), self.reference()):
+                if why := flaw(hour, self.sha256.get(hour.mode, "in the set"), self.expected):
                     self.not_counted(hour, why)
                 receipt = self.wait_for_receipt(hour)
                 hour.count = {"mode": hour.mode, "sha256": receipt["sha256"], "utc": utc()}
@@ -399,7 +405,7 @@ class Series:
         if free < need:
             raise Fault(f"{free / 1e9:.1f} GB free, but the next hour needs {need / 1e9:.1f}. See --plan for files that can go")
 
-    def rest(self, row):
+    def rest(self, before):
         """The player's rest. self_record.py would wait too, but would not see PAUSE and STOP."""
         if self.a.rehearse:
             return                              # its rest is kept in the folder of each hour
@@ -410,7 +416,7 @@ class Series:
         except rb_play.RadioError as e:
             raise Fault(str(e)) from e
         if left:
-            self.doing(f"resting {left:.0f} s before it", row["mode"])
+            self.doing(f"resting {left:.0f} s before it", before)
         self.wait(left)
 
     def send(self, row):
@@ -429,7 +435,7 @@ class Series:
             raise Interrupted(signal.Signals(self.signum).name if self.signum else "a signal to self_record.py")
         if code or hour.kind != "ended":
             self.not_counted(hour, f"self_record.py ended with exit code {code}: {hour.run.get('result') or self.last_line()}")
-        if why := flaw(hour, row["sha256"], self.reference()):
+        if why := flaw(hour, row["sha256"], self.expected):
             self.not_counted(hour, why)
         say(f"{hour.name}: good")
 
@@ -520,7 +526,7 @@ class Series:
             self.gate()
             self.room(row)
             bench_run.check_file(row, self.a.set / row["file"])      # its SHA-256, and longest_s
-            self.rest(row)
+            self.rest(row["mode"])
             self.gate()                         # directly before the child starts
             self.send(row)
             self.settle()
@@ -542,7 +548,10 @@ def show_hours(out_dir, modes):
     for h in found:
         if h.kind == "unfinished" and h is found[-1] and running():
             say(f"{h.name}: runs now")
-        elif h.kind in ("unfinished", "interrupted", "not counted"):
+        elif h.kind == "unfinished":
+            say(f"WARNING: {h.name}: run.json is unfinished or damaged. This hour was NOT EXAMINED FOR A LOSS and is in no count. "
+                "Its files are kept: look at them")
+        elif h.kind in ("interrupted", "not counted"):
             say(f"{h.name}: {h.kind}{f', {h.why}' if h.why else ''}")
     return left
 
@@ -641,14 +650,18 @@ def main(argv=None):
     p.add_argument("--out-dir", type=Path, required=True)
     p.add_argument("--tx-freq", type=int, required=True, help="Hz")
     p.add_argument("--rx-gain", type=int, required=True, help="-12 to 48 dB, as chosen in the trial")
+    p.add_argument("--expected-dbfs", type=float, metavar="DBFS", help="with --transmit: the level of a good tone shot at this gain, "
+                   f"from the trial. A tone shot more than {LEVEL_DB} dB from it stops the series")
     p.add_argument("--dummy-load-confirmed", action="store_true", help="passed on: load on RF-OUT, no antenna, no amplifier")
     p.add_argument("--modes", help="only these, separated by commas")
     p.add_argument("--skip-modes", help="not these, for example those that are recorded already")
     p.add_argument("--receipt-hours", type=float, default=4, help="stop if an hour has no receipt after this time (default 4)")
-    p.add_argument("--restarted-ok", action="store_true", help="the Pi was restarted, and somebody has looked at the bench since")
+    p.add_argument("--restarted-ok", action="store_true", help="somebody has looked at the bench since the Pi was last started")
     a = p.parse_args(argv)
     if not a.plan and not a.dummy_load_confirmed:
         p.error("--dummy-load-confirmed is required")
+    if a.transmit and not (a.expected_dbfs is not None and -200 < a.expected_dbfs < 0):
+        p.error("--transmit needs --expected-dbfs, the level of a good tone shot, for example from the trial")
     a.set, a.out_dir = a.set.resolve(), a.out_dir.resolve()
     try:
         every = hours_run.read_set(a.set)

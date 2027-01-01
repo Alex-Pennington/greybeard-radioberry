@@ -17,6 +17,7 @@ If the verdict is not "clean", everything stays as it was copied.
 Exit codes: 0 done (--once), 1 interrupted, or --once met a trouble, 2 refused.
 """
 import argparse
+import contextlib
 import datetime
 import fcntl
 import json
@@ -40,6 +41,8 @@ COPIES = 3                          # tries for one hour whose SHA-256 is wrong
 STALL_MS = 12                       # between two packets of the radio; the longest in run 4 was 8.1
 DIP_DB = 20                         # 1 ms windows, below the median
 OWN_DB = 10                         # a dip is the signal's own if the sent file is less than this much louder there
+NOISE_DB = 25                       # the noise must be this far below the signal, or a fall of DIP_DB cannot be seen
+WAITING = 2                         # more clean hours than this without their decode: no further receipt
 START_S = 0.5                       # not looked at for dips
 LENGTH_S = 0.06                     # the time on the air against the length of the file
 AUDIO_PEAK_DBFS = -12
@@ -87,7 +90,8 @@ def at_store_look(store):
     for f in sorted(store.glob("self-*")):
         if f.is_dir() and not f.name.endswith(".partial"):
             found[f.name] = {"verdict": load(f / "verdict.json"), "packed": not (f / "tap.bin").exists(),
-                             "decode": load(f / "decode.json"), "converted": (f / "converted").exists()}
+                             "decode": load(f / "decode.json"), "converted": (f / "converted").exists(),
+                             "failed": load(f / "failed.json")}
     return {"free": shutil.disk_usage(store).free, "hours": found}
 
 
@@ -126,6 +130,9 @@ def at_store_judge(folder, signals):
 def at_store_pack(folder):
     """tap.bin becomes tap.bin.zst. It is deleted only after the packed file, unpacked again, has given its SHA-256."""
     raw, part, packed = folder / "tap.bin", folder / "tap.bin.zst.part", folder / "tap.bin.zst"
+    if packed.exists():                     # it got this name only after the look below. tap.bin is then what a decode that
+        raw.unlink(missing_ok=True)         # was cut off has unpacked, perhaps only half of it
+        return {}
     subprocess.run(["zstd", "-3", "-q", "-f", str(raw), "-o", str(part)], check=True)
     with open(part, "rb") as f:
         os.fsync(f.fileno())
@@ -182,10 +189,24 @@ def at_store(argv):
             save(folder, json.load(sys.stdin))
             result = {}
         else:
-            result = {"begin": at_store_begin, "check": lambda p, n: at_store_check(p, str(n)), "pack": at_store_pack, "clean": at_store_clean,
-                      "judge": lambda f, s=None: at_store_judge(f, s), "decode": at_store_decode}[op](folder, *rest)
+            keep = remembered(folder) if op in ("pack", "decode") else contextlib.nullcontext()
+            with keep:
+                result = {"begin": at_store_begin, "check": lambda p, n: at_store_check(p, str(n)), "pack": at_store_pack, "clean": at_store_clean,
+                          "judge": lambda f, s=None: at_store_judge(f, s), "decode": at_store_decode}[op](folder, *rest)
     print(json.dumps(result))
     return 0
+
+
+@contextlib.contextmanager
+def remembered(folder):
+    """A failure of pack or decode stays in failed.json until the step has gone well, also for the next start of the keeper."""
+    try:
+        yield
+    except Exception as e:
+        with contextlib.suppress(OSError):          # the disk may be full
+            save(folder / "failed.json", {"why": str(e), "utc": utc()})
+        raise
+    (folder / "failed.json").unlink(missing_ok=True)
 
 
 # ---- is the hour clean? ----
@@ -195,12 +216,15 @@ def player_log(folder):
 
 
 def convert(folder):
-    """tap.bin to folder/converted: I/Q and audio."""
+    """tap.bin to folder/converted: I/Q and audio. The folder gets its name when it is whole."""
     import rb_tap
-    shutil.rmtree(folder / "converted", ignore_errors=True)
-    report, code = rb_tap.convert(str(folder / "tap.bin"), str(folder / "converted"), audio_gain(load(folder / "run.json"), player_log(folder)))
+    part = folder / "converted.part"
+    for f in (part, folder / "converted"):
+        shutil.rmtree(f, ignore_errors=True)
+    report, code = rb_tap.convert(str(folder / "tap.bin"), str(part), audio_gain(load(folder / "run.json"), player_log(folder)))
     if code:
         raise RuntimeError(f"rb_tap.py convert: {report['result']}")
+    os.rename(part, folder / "converted")
     return report
 
 
@@ -252,6 +276,14 @@ def judge(folder, signals, figures):
     median = float(np.median(level[low:stop]))
     dips = [(low + i, low + j) for i, j in tone_check.runs(level[low:stop - 1] < median - DIP_DB)]
     wav = signals and signals / load(folder / "run.json")["file"]
+    # The noise just before the signal, without the last 20 ms: the filter's start is there.
+    noise = float(np.median(level[:begin - 20])) if begin >= 120 else None
+    if noise is None:
+        why.append("there is no noise before the signal to compare it with")
+    else:
+        figures["noise_dbfs"] = round(noise, 1)
+        if not median - noise >= NOISE_DB:
+            why.append(f"the noise before the signal is only {median - noise:.1f} dB below it, less than {NOISE_DB}: a loss could not be seen")
     lost = [d for n, d in enumerate(dips) if n >= MAX_COMPARED or not wav or not own_dip(rec, level, median, d, wav, begin)]
     figures.update(dips=len(dips), dips_of_the_signal=len(dips) - len(lost), deepest_db=round(float(level[low:stop - 1].min()) - median, 1))
     if lost:
@@ -420,7 +452,7 @@ class Place:
 class Keeper:
     def __init__(self, a):
         self.a, self.pi, self.store = a, Place("the Pi", a.pi), Place("the store", a.store)
-        self.quiet_until, self.wrong, self.undecoded = 0.0, {}, {}
+        self.quiet_until, self.wrong, self.failed = 0.0, {}, {}
         self.status = {"error": None}
 
     def on_pi(self, op, *args, data=b""):
@@ -482,21 +514,35 @@ class Keeper:
         if not verdict:
             say(f"{name}: looking for losses")
             verdict = self.on_store("judge", self.folder(name), *([self.a.set] if self.a.set else []), seconds=3600)
+        if verdict["verdict"] == "clean" and (why := self.behind(name, self.store_hours())):
+            raise Trouble(f"{name} is clean, but there is no receipt for it: {why}")
         self.receipt(name, verdict)
+
+    def behind(self, name, hours):
+        """Why no further hour may be sent: the decoding of the hours before this one fails, or is too late. Or None."""
+        waiting = [n for n, h in hours.items() if n != name and (h["verdict"] or {}).get("verdict") == "clean"
+                   and (not h["packed"] or self.a.bundle and not h["decode"])]
+        for n in waiting:
+            if why := self.failed.get(n) or (hours[n]["failed"] or {}).get("why"):
+                return f"{n} could not be packed or decoded: {why}"
+        if len(waiting) > WAITING:
+            return f"{len(waiting)} hours wait for their decode, more than {WAITING}"
 
     def finish(self, name, known):
         """After the receipt, while the next hour is sent: pack and decode. Returns what the decoder said, or None."""
         if not known["packed"]:
             say(f"{name}: packing")
             self.on_store("pack", self.folder(name), seconds=3600)
-        if not known["decode"] and self.a.bundle and name not in self.undecoded:
+            known["packed"] = True
+        if not known["decode"] and self.a.bundle:
+            if NO_RESULT in self.failed.get(name, ""):
+                raise Trouble(self.failed[name])    # not tried again before the next start of this program
             say(f"{name}: decoding")
             try:
                 known["decode"] = self.on_store("decode", self.folder(name), self.a.bundle, self.a.set, seconds=6 * 3600)
             except Trouble as e:
                 if NO_RESULT in str(e):             # and not only a lost connection
                     self.stop(f"{name} could not be decoded: {e}")
-                    self.undecoded[name] = str(e)   # not tried again before the next start of this program
                 raise
             known["converted"] = True
             say(f"{name}: {known['decode']['line']}")
@@ -515,26 +561,49 @@ class Keeper:
 
     # ---- all of it ----
 
+    def look(self):
+        """Both computers. How long the Pi wants to be left alone is kept at once, whatever fails after it."""
+        pi = self.on_pi("look")
+        self.quiet_until = time.monotonic() + pi["quiet_s"]
+        store = self.on_store("look", self.a.store_dir)
+        self.note(pi, store)
+        return pi, store
+
+    def store_hours(self):
+        return self.on_store("look", self.a.store_dir)["hours"]
+
     def turn(self):
-        """Do what there is to do. The Pi is left alone while it says that an hour is on the air."""
+        """Do what there is to do. The Pi is left alone while it says that an hour is on the air. What fails for one hour does
+        not keep the others waiting; behind() sees to it that this does not go on for long."""
         if time.monotonic() < self.quiet_until:
             return
-        pi, store = self.on_pi("look"), self.on_store("look", self.a.store_dir)
-        self.note(pi, store)
+        troubles = []
+        pi, store = self.look()
         for hour in pi["hours"]:
             if not hour["receipt"] and not hour["refused"] and hour["tap"]:
-                self.receive(hour["name"], pi, store)
-                store = self.on_store("look", self.a.store_dir)
-                self.note(pi, store)
+                try:
+                    self.receive(hour["name"], pi, store)
+                except Trouble as e:
+                    troubles.append(str(e))
+        pi, store = self.look()
         there = {h["name"]: h for h in pi["hours"]}
         for name, known in store["hours"].items():
-            if (known["verdict"] or {}).get("verdict") == "clean":
+            if (known["verdict"] or {}).get("verdict") != "clean":
+                continue
+            try:
                 self.finish(name, known)
+                self.failed.pop(name, None)
+            except Trouble as e:
+                self.failed[name] = str(e)
+                troubles.append(f"{name}: {e}")
+            try:
                 if known["decode"] and name in there and not there[name]["decoded"]:
                     self.tell_decoded(name, known["decode"])
-        pi, store = self.on_pi("look"), self.on_store("look", self.a.store_dir)
-        self.quiet_until = time.monotonic() + pi["quiet_s"]
-        self.note(pi, store)
+            except Trouble as e:
+                troubles.append(f"{name}: {e}")
+        self.look()
+        if troubles:
+            raise Trouble("; ".join(troubles))
 
     def note(self, pi, store):
         verdicts = [h["verdict"] for h in store["hours"].values() if h["verdict"]]
@@ -542,7 +611,7 @@ class Keeper:
         self.status.update(hours_counted=sum(h["counted"] for h in pi["hours"]), in_the_store=len(store["hours"]),
                            clean=sum(v["verdict"] == "clean" for v in verdicts), not_clean=sum(v["verdict"] != "clean" for v in verdicts),
                            decoded_exactly=sum(d["exact"] for d in decoded), decoded_not_exactly=sum(not d["exact"] for d in decoded),
-                           not_decoded=self.undecoded, store_free_gb=round(store["free"] / 1e9, 1), pi_doing=pi["doing"], pi_mode=pi["mode"])
+                           not_decoded=dict(self.failed), store_free_gb=round(store["free"] / 1e9, 1), pi_doing=pi["doing"], pi_mode=pi["mode"])
 
     def report(self):
         """Printed when something changed, and in keeper-status.json on the store."""
