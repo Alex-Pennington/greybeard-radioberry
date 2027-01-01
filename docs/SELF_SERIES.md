@@ -20,6 +20,15 @@ A second program copies each hour to a store and looks for losses. **The next ho
 - On the Pi: the signals (`MODE.wav` and `MODE.json`) in one folder. On the store: `MODE.json`, `MODE.bin` and `MODE.wav` in one folder, this `tools` folder, NumPy,
   `zstd`, and the unpacked decoder ([how it is built](hours21-decode/tools/build_bundle.sh)).
 - From the keeper's computer `ssh -o BatchMode=yes USER@HOST true` must say nothing, for the Pi and for the store.
+- **The radio program's log must be in memory.** `systemctl cat rb-host | grep StandardError` must end with a file in `/run`. Its transmit thread writes a line each second, and a slow SD card
+  then empties the transmit buffer: this was the cause of the RF losses of [#32](https://github.com/Alex-Pennington/greybeard-radioberry/issues/32). An older installation needs
+  `/etc/systemd/system/rb-host.service.d/log-in-memory.conf` with the three lines below, then `sudo systemctl daemon-reload` and, with nothing keyed, `sudo systemctl restart rb-host`.
+
+```
+[Service]
+StandardOutput=append:/run/rb-host.out
+StandardError=append:/run/rb-host.log
+```
 
 ## Start
 

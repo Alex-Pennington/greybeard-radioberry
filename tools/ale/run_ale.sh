@@ -1,7 +1,7 @@
 #!/bin/bash
 # The receive-only ALE scan on the Pi: run_ale.sh install|start|stop|status|uninstall
 # install writes four systemd units, starts them and has them start at boot. stop lasts until the next boot.
-# ALE_BIN holds ale-scan and ale-engine (build_ale.sh); ALE_PLAN is the scan plan; logs go to ALE_LOG; RB_DIR is the
+# ALE_BIN holds ale-scan and ale-engine (build_ale.sh); ALE_PLAN is the scan plan; logs go to ALE_LOG, those of the radio program to /run; RB_DIR is the
 # upstream device_driver directory with the built driver and radio program.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -11,13 +11,14 @@ UNITS="rb-driver rb-host rb-ale-engine rb-ale-scan"
 
 put() { sudo tee "/etc/systemd/system/$1.service" >/dev/null; }
 
-service() {  # OUT: the lines every long-running unit shares
+service() {  # OUT LOG [FOLDER]: the lines every long-running unit shares
+    local dir=${3:-$LOG}
     cat <<U
 User=$(id -un)
 Group=$(id -gn)
 WorkingDirectory=$LOG
-StandardOutput=append:$LOG/$1
-StandardError=append:$LOG/$2.log
+StandardOutput=append:$dir/$1
+StandardError=append:$dir/$2.log
 Restart=always
 RestartSec=5
 
@@ -54,7 +55,8 @@ ExecStart=$RB/firmware/radioberry
 KillSignal=SIGINT
 TimeoutStopSec=5
 U
-    service rb-host.out rb-host; } | put rb-host
+    # In memory: its transmit thread writes a line each second, and a slow SD card would empty the transmit buffer (issue 32).
+    service rb-host.out rb-host /run; } | put rb-host
     { cat <<U
 [Unit]
 Description=ALE decoder
