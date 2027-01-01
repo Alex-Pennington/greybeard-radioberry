@@ -579,6 +579,10 @@ class Keeper:
             return
         troubles = []
         pi, store = self.look()
+        # First what an earlier turn could not say, STOP above all. If that fails again, the turn ends here: no receipt.
+        for hour in pi["hours"]:
+            if not hour["decoded"] and (result := store["hours"].get(hour["name"], {}).get("decode")):
+                self.tell_decoded(hour["name"], result)
         for hour in pi["hours"]:
             if not hour["receipt"] and not hour["refused"] and hour["tap"]:
                 try:

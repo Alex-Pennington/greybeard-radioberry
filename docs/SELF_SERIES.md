@@ -38,12 +38,14 @@ The real series runs as a service, so that a lost connection does not end it. On
 to `/etc/systemd/system/`, run `sudo systemctl daemon-reload`. Then:
 
 ```
-echo "SELF_SERIES_ARGS=$S $O --transmit --expected-dbfs -70.5 --dummy-load-confirmed --restarted-ok" | sudo tee /run/self-series.env
+echo "SELF_SERIES_ARGS=$S $O --transmit --expected-dbfs -70.5 --dummy-load-confirmed" | sudo tee /run/self-series.env
 sudo systemctl start self-series; journalctl -fu self-series
 ```
 
-`--expected-dbfs` is the level of a good tone shot at this gain: -70.5 at gain -12 in the trial. `--restarted-ok` says that somebody has looked at the load and the power since
-the Pi was last started. A new folder and each restart of the Pi need it.
+`--expected-dbfs` is the level of a good tone shot at this gain: -70.5 at gain -12 in the trial.
+
+**This command is refused at the first start in a new folder and after each restart of the Pi.** Look at the load and the power first, each time. Only then add `--restarted-ok` before
+the closing quote, for this one start. Do not keep it in a command that you will paste again: it is what stops a start after a power failure that nobody noticed.
 
 **It never starts by itself.** After a restart of the Pi the options are gone too.
 
@@ -134,6 +136,27 @@ The keeper does not log in to the Pi while an hour is on the air, except for a m
 
 If `status` or `--plan` says `WARNING: ... NOT EXAMINED FOR A LOSS`, the hour has no whole `run.json`: power was lost, a program was killed, or the file is damaged. Nothing has judged it.
 
+### An hour that can never be decoded
+
+It holds all later receipts. To give it up: end the keeper. On the store, move the hour out of the way; its recording is kept. NAME is its folder, `self-...`:
+
+```
+mkdir -p DIR/given-up; mv DIR/NAME DIR/given-up/
+```
+
+On the Pi, say that it does not count. Then the mode is sent again, and **the count of clean hours begins again after this hour**:
+
+```
+echo '{"exact": false, "line": "given up"}' > ~/self-series/decoded/NAME.json
+```
+
+Start the keeper again, then `resume --after-fault` and start the service. Without the second command the hour still counts, although nothing has decoded it.
+
+### `--expected-dbfs` was mistyped
+
+The folder keeps the wrong value and refuses the right one. Use a new `--out-dir`, with `--restarted-ok`, and give it to the keeper as `--pi-dir`. The store's folder can stay the same. **The new folder counts
+from 0.** If hours were sent in the old one, let the keeper finish them first, name their modes in `--skip-modes`, and keep the old folder: its `status` still shows its count.
+
 ### If something is killed or the power fails
 
 | Event | What happens |
@@ -141,7 +164,7 @@ If `status` or `--plan` says `WARNING: ... NOT EXAMINED FOR A LOSS`, the hour ha
 | The connection to the Pi is lost | Nothing. The service goes on, and the keeper tries again every 30 s. Without a receipt for 4 hours the series stops |
 | `self_series.py` is killed | `self_record.py` goes on alone: the hour ends, the player unkeys, the checks are done, and only then is the timer taken away. The next start counts this hour |
 | `self_record.py` is killed too | The player is a program of its own and should end the hour and unkey. In any case the timer stays and resets the FPGA about 30 s after the planned end |
-| The Pi restarts | Nothing starts. The hour is not counted, its `tap.bin` is kept. Do the [restart steps](RB_PLAY.md#the-restart), look at the bench, give the same command again. `status` warns of the hour that was cut off |
+| The Pi restarts | Nothing starts. The hour is not counted, its `tap.bin` is kept. Do the [restart steps](RB_PLAY.md#the-restart), look at the bench, and only then give the command with `--restarted-ok`. `status` warns of the hour that was cut off |
 | The keeper is stopped or killed | Start it again. A copy that was not finished begins again |
 
 ## Clean hours in a row
@@ -165,7 +188,7 @@ Calculated from the lengths of the 78 signals that are left, C4800S to D13L, and
 **78 modes: 78.0 h on the air, 88.7 h in all, 3.7 days**, without stops. Each start takes about 1.5 minutes more.
 
 - **Pi:** `tap.bin` 1.43 GB for each hour, for one hour at a time. An hour needs 6.5 GB free. What stays is 30 MB an hour, 2.3 GB for 78. The 78 signals are 27 GB.
-- **Store:** 0.82 GB for each hour (`tap.bin` packed to 55 %), 64 GB for 78, and 4 GB for the hour in work. With less than 10 GB free (`--store-free-gb`) the keeper copies nothing and gives no receipt.
+- **Store:** 0.82 GB for each hour (`tap.bin` packed to 55 %), 64 GB for 78, and 4 GB for the hour in work. With the reserve of 10 GB: **78 GB free at the start**. With less than 10 GB free (`--store-free-gb`) the keeper copies nothing and gives no receipt.
 - **Keeper, measured on an x86 computer with run 4:** reading back and looking for losses 25 s, packing 19 s, decoding 6.4 minutes with 3.9 GB of memory. The copy is not in it:
   both folders were on one disk. At 100 Mbit/s it takes about 2 minutes. [Other modes](HOURS_99.md#what-the-live-receivers-do-with-a-whole-hour) take up to 30 minutes to decode.
 

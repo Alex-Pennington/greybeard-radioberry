@@ -412,6 +412,48 @@ class Keep(Base):
         self.assertEqual(self.keeper()[0], 0)
         self.assertEqual(self.receipt(second)["verdict"], "clean")
 
+    def test_a_stop_that_was_not_sent_comes_before_the_next_receipt(self):
+        make_hour(self.pi, self.name, self.wav)
+        self.decoder("wrong")
+        keeper, real, sent, broken = self.object(), sk.Keeper.on_pi, [], [True]
+        second = "self-20261231T000009-600S"
+
+        def on_pi(keeper, op, *args, **kw):
+            if op == "stop" and broken[0]:
+                raise sk.Trouble("the Pi: no connection")
+            sent.extend([op, *args] if op != "look" else [])
+            return real(keeper, op, *args, **kw)
+        with mock.patch.object(sk.Keeper, "on_pi", on_pi), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(sk.Trouble, "no connection"):
+                keeper.turn()
+            make_hour(self.pi, second, self.wav)
+            sent.clear()
+            with self.assertRaisesRegex(sk.Trouble, "no connection"):
+                keeper.turn()
+            self.assertEqual((sent, self.receipt(second)), ([], None))              # nothing at all without STOP
+            broken[0] = False
+            keeper.turn()
+        self.assertLess(sent.index("stop"), sent.index(f"receipt/{second}.json"))
+        self.assertIn("was not decoded exactly", self.stop_text())
+
+    def test_an_hour_that_is_given_up(self):
+        """As in the manual: its folder is moved away on the store, and then the next hour gets its receipt."""
+        make_hour(self.pi, self.name, self.wav)
+        self.decoder("killed")
+        self.keeper()
+        (self.store / "given-up").mkdir()
+        os.rename(self.store / self.name, self.store / "given-up" / self.name)
+        (self.pi / "decoded").mkdir()
+        (self.pi / "decoded" / f"{self.name}.json").write_text('{"exact": false, "line": "given up"}')
+        second = "self-20261231T000009-600S"
+        make_hour(self.pi, second, self.wav)
+        self.decoder("exact")
+        self.assertEqual(self.keeper()[0], 0)
+        self.assertEqual(self.receipt(second)["verdict"], "clean")
+        self.assertFalse((self.store / self.name).exists())                         # not copied again
+        import self_series
+        self.assertEqual(self_series.Hour(self.pi / self.name).kind, "not counted")
+
     def test_too_many_hours_wait_for_their_decode(self):
         keeper = self.object()
         hour = dict(verdict={"verdict": "clean"}, packed=True, decode=None, failed=None)
