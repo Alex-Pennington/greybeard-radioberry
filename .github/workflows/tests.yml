@@ -41,3 +41,12 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -y -q openssh-server python3-numpy > /dev/null
       - name: Rehearse over ssh, pause it, lose the connection, kill the runner, find the receiver busy
         run: bash .github/ci/two_hosts.sh
+  # self_series.py and series_keeper.py: a real systemd, a real ssh to the same machine, the simulated radio.
+  self-series:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -y -q openssh-server python3-numpy zstd > /dev/null
+      - name: Rehearse as a unit, stop it, kill it, let the timer act
+        run: bash .github/ci/self_series.sh

@@ -2,7 +2,7 @@
 
 `tools/hours_run.py` sends one unbroken transmission with 3,600 s of data in each mode of the [bench test](BENCH_99.md), over the same
 cable and attenuator, and records each. After each hour it waits until another program has copied the recording to a store. The SDRplay
-can be on the Pi, or [on a second computer](#the-sdrplay-on-a-second-computer).
+can be on the Pi, or [on a second computer](#the-sdrplay-on-a-second-computer). Without an SDRplay: [SELF_SERIES.md](SELF_SERIES.md).
 
 **Status:** hours have run on a Pi with the SDRplay on the same Pi. The second computer is rehearsed in CI only, with a simulated radio, a
 fake SDRplay and 20 s standing for the hour.

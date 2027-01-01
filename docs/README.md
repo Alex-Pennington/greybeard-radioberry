@@ -9,7 +9,8 @@
 | [SDRPLAY.md](SDRPLAY.md) | SDRplay receiver as a source for the recorder: use, losses, filter, minimum hardware, first steps |
 | [BENCH_99.md](BENCH_99.md) | Bench test of 99 modem modes over a cable to an SDRplay: wiring, what to measure first, commands, what counts as a pass. Simulated only so far |
 | [HOURS_99.md](HOURS_99.md) | One unbroken hour of data in each of the 99 modes: signals, commands, how it goes on after a stop, time and space |
-| [SELF_RECORD.md](SELF_RECORD.md) | Trial plan: the Radioberry records its own transmission, without the SDRplay. Runs, pass rules, what it cannot prove, restore plan. Not run yet |
+| [SELF_RECORD.md](SELF_RECORD.md) | Trial plan: the Radioberry records its own transmission, without the SDRplay. Runs, pass rules, what it cannot prove, restore plan. Runs 1 to 4 passed, 2 and 3 only after a correction of the player |
+| [SELF_SERIES.md](SELF_SERIES.md) | The rest of the 99 hours, sent and recorded by the Radioberry alone, one after another: start, pause, stop, what to do after a stop. Simulated only so far |
 | [sources.md](sources.md) | Every source used, with commit or read date and license |
 | [parts/radioberry.md](parts/radioberry.md) | Radioberry 2.x radio board |
 | [parts/radioberry-juice.md](parts/radioberry-juice.md) | Radioberry Juice USB carrier and host software |

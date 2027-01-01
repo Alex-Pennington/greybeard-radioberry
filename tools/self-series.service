@@ -1,0 +1,30 @@
+# systemd unit for self_series.py: a lost ssh connection does not end the series. Use: docs/SELF_SERIES.md.
+#
+# The options are in /run/self-series.env, which is gone after a restart of the Pi. There is no [Install] section. So it never
+# starts by itself. Before use: change "radio" and /opt/greybeard-radioberry to the user and folder on this Pi.
+
+[Unit]
+Description=One modem hour after another into a dummy load, recorded by the radio itself
+# At a shutdown systemd stops units in the opposite order. So this one ends first: the player unkeys through the radio program
+# and the checks can still hear the radio. Without this, the radio program could be gone while the radio is keyed. A name that is
+# not installed does no harm.
+After=rb-driver.service rb-host.service
+AssertPathExists=/run/self-series.env
+
+[Service]
+Type=exec
+User=radio
+EnvironmentFile=/run/self-series.env
+ExecStart=/usr/bin/python3 /opt/greybeard-radioberry/tools/self_series.py $SELF_SERIES_ARGS
+Restart=no
+
+# A stop goes to self_series.py alone. It passes it on to self_record.py, which ends the player; the player unkeys; then come the
+# checks. With systemd's default, all of them and the player's cutoff would get the signal at the same moment. If self_series.py
+# is killed, also after TimeoutStopSec, the others go on: they end the hour and unkey, and the cut timer is a unit of its own.
+# The time is longer than the 200 s that self_series.py gives self_record.py.
+KillMode=process
+TimeoutStopSec=240
+
+# What the player needs for real-time priority and locked memory.
+LimitRTPRIO=20
+LimitMEMLOCK=infinity
