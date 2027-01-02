@@ -38,7 +38,7 @@
 **State at the end of the session**
 
 - The series is stopped on Alex's order at 14:26 UTC, hour D1U cut off by `sudo systemctl stop self-series`. It does not count and is sent again. 26 hours count, all decoded exactly, all recordings on the NAS. 52 modes are left. The first try of C4800S is on the NAS too and does not count.
-- The cut timer of D1U was armed and fires at 14:32:20 UTC. The documentation calls for a restart of the Pi after an interrupted hour. It is not restarted.
+- The cut timer of D1U fired at 14:32:20 UTC: at 14:32:50 no `self-*` timer is left, `pinctrl get 27` reads low, and no player runs. The documentation calls for a restart of the Pi after an interrupted hour. It is not restarted.
 - Starting the transmission again needs Alex's order and a new answer from him in the question dialog, with the bench state named in the question.
 - mARScom T6 runs on Gangleri and Har from about 14:45 UTC, with the all-clear given at 14:27. The mARScom lead reports its end.
 - Whether Gangleri's frames of 13:31:31 to 13:31:57 UTC are in the recording of D1U is not known: that hour was stopped before it could be stored and looked at. Har's frames of 13:10 UTC are not in the recording of D0L (noise outside the signal +0.02 and -0.01 dB).
@@ -46,9 +46,9 @@
 **Verified, with the command**
 
 - `bash -n nas.sh nas-first.sh gap.sh decode.sh start.sh` — exit 0 for each; `python3 -m py_compile look.py` — exit 0.
-- Each hour moved to the NAS: `sha256sum --strict -c` of the list read back from the NAS, and the count of files — passed for 22 hours (log `nas.log`).
+- Each hour moved to the NAS: `sha256sum --strict -c` of the list read back from the NAS, and the count of files — passed for all 27 recordings: the 26 hours that count and the first try of C4800S (`grep -c 'removed on Munin,' nas.log` gives 27, and the NAS folder holds 27 tar files).
 - `python3 ~/self-series-keeper/look.py FOLDER` on D0M: 0 events; on D0L at the 13:10 UTC frames: no rise.
-- Not verified: the correction of `gap.sh` that waits for the keeper's clean-up after EXACT. It ran for D0S and C12800US only partly, and has had no full run with a mistake to correct.
+- The correction of `gap.sh`, which waits for the keeper's clean-up after EXACT: two full runs, C12800US and D0S. Both hours were decoded, cleaned up and moved without help.
 
 **What is next**
 
