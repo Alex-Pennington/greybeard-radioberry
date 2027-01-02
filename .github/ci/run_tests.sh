@@ -13,5 +13,5 @@ log=$(mktemp)
 python3 -m unittest discover -v -s tools "$@" 2>&1 | tee "$log"
 code=$?
 echo "==== skipped tests:"
-grep -E "skipped ['\"]" "$log" || echo none
+grep -B1 -E "skipped ['\"]" "$log" || echo none        # with the line before it: a test with a description has its name there
 exit $code
