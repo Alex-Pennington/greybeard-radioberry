@@ -1,0 +1,44 @@
+diff --git a/radioberry.c b/radioberry.c
+index fc46e2e..0776175 100644
+--- a/radioberry.c
++++ b/radioberry.c
+@@ -49,6 +49,7 @@ For more information, please refer to <http://unlicense.org/>
+ *
+ */
+ 
++#define _GNU_SOURCE
+ #define NR 0x04
+ #define HERMESLITE  0x06
+ 
+@@ -59,6 +60,7 @@ For more information, please refer to <http://unlicense.org/>
+ #include "bias.h"
+ #include "measure.h"
+ #include <pthread.h>
++#include "ampctl.h"
+ #include <sys/socket.h>
+ #include <unistd.h>
+ 
+@@ -128,6 +130,7 @@ static int initRadioberry(void) {
+ 	
+ 	init_I2C_bias();
+ 	openI2C_measure();
++	ampctl_start();
+ 
+ 	pthread_t pid1, pid2; 
+ 	pthread_create(&pid1, NULL, packetreader, NULL); 
+@@ -278,6 +281,7 @@ static void handlePacket(char* buffer){
+ 		case 0x0004feef:
+ 			fprintf(stderr, "SDR Program sends Stop command \n");
+ 			running = 0;
++			ampctl_stop();
+ 			while (active) usleep(1000);
+ 			last_sequence_number = 0;
+ 			if (sock_TCP_Client > -1)
+@@ -348,6 +352,7 @@ static void processPacket(char* buffer)
+ 	MOX = ((buffer[11] & 0x01)==0x01) ? 0x01:0x00;
+ 	
+ 	handleCommands(buffer);
++	ampctl_packet(buffer, CWX);
+ 		
+ 	int frame = 0;
+ 	for (frame; frame < 2; frame++)

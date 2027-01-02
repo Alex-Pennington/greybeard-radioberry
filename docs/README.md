@@ -6,6 +6,7 @@
 | [RB_PLAY.md](RB_PLAY.md) | Playing prepared files of up to one hour into a dummy load: use, limits, minimum hardware, first steps. Has keyed the real radio into a dummy load at drive 0 and peak 0.1, for up to 50 s; the rest is simulated |
 | [RB_PLAY_NOTES.md](RB_PLAY_NOTES.md) | What the player rests on: notes from reading the upstream source, nothing run |
 | [RX_RECORD.md](RX_RECORD.md) | Continuous I/Q and audio recorder, `tools/rx_record.py`: use, file format, disk use, first steps |
+| [../amp-controller/README.md](../amp-controller/README.md) | Our Arduino amp and filter controller, which replaces the RB2AMPController |
 | [SDRPLAY.md](SDRPLAY.md) | SDRplay receiver as a source for the recorder: use, losses, filter, minimum hardware, first steps |
 | [BENCH_99.md](BENCH_99.md) | Bench test of 99 modem modes over a cable to an SDRplay: wiring, what to measure first, commands, what counts as a pass. Simulated only so far |
 | [HOURS_99.md](HOURS_99.md) | One unbroken hour of data in each of the 99 modes: signals, commands, how it goes on after a stop, time and space |

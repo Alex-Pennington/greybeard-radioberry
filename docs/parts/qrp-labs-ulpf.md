@@ -15,7 +15,7 @@ No license stated; QRP Labs pages carry copyright notices. **Link only.**
 
 | Item | Value |
 |---|---|
-| Filter positions | **5** (relays RL1-RL5, ten 4-way sockets for five LPF kits). The README's "6 filter slots" is wrong. In an Ultimate3 transceiver the sixth filter ("band 0") sits on the Ultimate3 main board, not on this board |
+| Filter positions | **5** (relays RL1-RL5, ten 4-way sockets for five LPF kits). In an Ultimate3 transceiver the sixth filter ("band 0") sits on the Ultimate3 main board, not on this board |
 | Relays | 5 V coils, 28 mA each, 1N4148 across each coil |
 | Drive sense | One coil end is on +5 V; pull the other end **low** to energise. A de-energised relay shorts that filter's input and output to ground |
 | Relay part | Parts list and text disagree (TX2-5V vs RX2-5V); either is a 5 V DPDT |
@@ -32,4 +32,4 @@ After the 10 W linear, before the SWR bridge. It must be fed +5 V for the relay 
 
 ## Fit with what we have
 
-Six LPF kits (160, 80, 60, 40, 20, 10 m) are in the cart, but the board takes five. One band has to be left out or a second board added.
+Six LPF kits (160, 80, 60, 40, 20, 10 m) are in the cart, but the board takes five. 160 m is left out (Alex, 2026-12-23).
